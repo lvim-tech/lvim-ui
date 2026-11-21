@@ -1774,6 +1774,10 @@ end
 ---@param pan table
 ---@param lines string[]
 ---@param hls table[]  { row, col, end_col|-1, hl, priority? }
+---
+--- A consumer that puts something over the panel's text (a picture's grid of cells) sets `pan.after_paint`: it runs
+--- at the end of THIS call, in the same turn, so the screen is never drawn between the panel's own write (which
+--- wipes what was put over it) and the consumer putting it back — a gap that showed as a blink.
 function M.paint(pan, lines, hls)
     if not (pan and pan.buf and api.nvim_buf_is_valid(pan.buf)) then
         return
@@ -1808,6 +1812,9 @@ function M.paint(pan, lines, hls)
                 priority = h[5] or 200,
             })
         end
+    end
+    if pan.after_paint then
+        pcall(pan.after_paint, pan)
     end
 end
 
