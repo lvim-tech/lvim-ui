@@ -2861,6 +2861,55 @@ local function reposition(state, rect)
     place_panels(state, L)
 end
 
+-- ─── the divider between a list and its preview: dragged with the mouse, remembered ─────────────────────────────────────
+-- The preview's share of the width (`pan.weight`, a fraction) is what the divider moves. It is remembered per finder
+-- (by its title and the side of the preview), in `$XDG_STATE_HOME/lvim-ui/splits.json`.
+
+local function splits_file()
+    return vim.fn.stdpath("state") .. "/lvim-ui/splits.json"
+end
+
+---@return table<string, number>
+local function load_splits()
+    local ok, text = pcall(function()
+        return table.concat(vim.fn.readfile(splits_file()), "\n")
+    end)
+    if not ok then
+        return {}
+    end
+    local ok2, t = pcall(vim.json.decode, text)
+    return (ok2 and type(t) == "table") and t or {}
+end
+
+---@param key string
+---@param weight number
+local function save_split(key, weight)
+    local t = load_splits()
+    t[key] = weight
+    local f = splits_file()
+    pcall(vim.fn.mkdir, vim.fn.fnamemodify(f, ":h"), "p")
+    pcall(vim.fn.writefile, { vim.json.encode(t) }, f)
+end
+
+--- What a finder's divider is remembered under: its title and which side its preview is on.
+---@param state table
+---@return string
+local function split_key(state)
+    local t = state.cfg.title
+    if type(t) == "table" then
+        t = t.text or t[1]
+    end
+    return tostring(t or "frame") .. "|" .. tostring(state.preview_side or "right")
+end
+
+--- The remembered share for this finder, as the preview panel's weight (nil = the default).
+---@param state table
+---@return number|nil
+local function saved_weight(state)
+    local w = tonumber(load_splits()[split_key(state)])
+    return (w and w >= 0.15 and w <= 0.85) and w or nil
+end
+
 --- Re-fit the floating panels to the container's CURRENT size and re-render the chrome. Called when the
 --- docked split is resized (or the editor on `VimResized`): the header/footer bands keep their fixed
 --- heights, so the CENTER absorbs the change, and the panel floats follow instead of staying put.
@@ -3234,6 +3283,83 @@ local function open_windows(state)
     local docked = state.cfg.mode == "split"
     -- The CONTAINER holds only chrome and is never directly interacted with — always mark it so generic
     -- float helpers ("close all floats" / "focus next float") skip it and land on the content panel.
+    -- The container is a non-focusable float, so Neovim hands a click on its chrome (the divider between the panels,
+    -- the gutters) to the window beneath — the editor — and focus leaves the frame. Registered with the global
+    -- mouse layer, the chrome swallows such a click instead (see `lvim-utils.mouse.add_region`).
+    if not docked then
+        state._mouse_region = "lvim-ui:" .. tostring(state)
+        local mouse = require("lvim-utils.mouse")
+        --- The divider between the list and the preview: its screen column, and whether the pointer is on it.
+        local function on_divider(m)
+            local pv, list = state.preview_panel, state.list_panel
+            if not (pv and list and state.panels and #state.panels == 2 and not state.preview_hidden) then
+                return false
+            end
+            if not (pv.win and list.win and api.nvim_win_is_valid(pv.win) and api.nvim_win_is_valid(list.win)) then
+                return false
+            end
+            local right = (state.panels[2] == pv) and pv or list
+            local rp = api.nvim_win_get_position(right.win)
+            local col = rp[2] - 1 -- the divider sits in the one-column gap left of the right panel
+            local r = m.screenrow - 1
+            local lp = api.nvim_win_get_position((right == pv) and list.win or pv.win)
+            return math.abs((m.screencol - 1) - col) <= 1 and r >= math.min(rp[1], lp[1])
+                and r < rp[1] + api.nvim_win_get_height(right.win) + 2
+        end
+        local drag_start
+        mouse.add_region(state._mouse_region, function(m)
+            local w = state.container_win
+            if state._closed or not (w and api.nvim_win_is_valid(w)) then
+                return false
+            end
+            local c = api.nvim_win_get_config(w)
+            if not (c.relative and c.relative ~= "") then
+                return false
+            end
+            local pos = api.nvim_win_get_position(w)
+            local g = state._geom or {}
+            local ct, cr, cb, cl = util.insets(g.cbord or util.resolve_border("none"))
+            local r, col = m.screenrow - 1, m.screencol - 1
+            return r >= pos[1]
+                and r < pos[1] + c.height + ct + cb
+                and col >= pos[2]
+                and col < pos[2] + c.width + cl + cr
+        end, {
+            press = function(m)
+                local target = state.split_target
+                if on_divider(m) and target and target.weight and target.win and api.nvim_win_is_valid(target.win) then
+                    drag_start = { w = api.nvim_win_get_width(target.win), weight = target.weight, col = m.screencol }
+                    return true
+                end
+                drag_start = nil
+            end,
+            drag = function(m)
+                if not drag_start then
+                    return
+                end
+                local target = state.split_target
+                if not (target and target.win and api.nvim_win_is_valid(target.win)) then
+                    return
+                end
+                -- the panel that carries the share: on the right the pointer going left makes it wider, on the left the other way
+                local dir = (state.panels[2] == target) and -1 or 1
+                local w = drag_start.w + dir * (m.screencol - drag_start.col)
+                local weight = math.min(0.85, math.max(0.15, drag_start.weight * math.max(4, w) / math.max(1, drag_start.w)))
+                if math.abs(weight - (state.split_weight or target.weight)) < 0.004 then
+                    return
+                end
+                state.split_weight = weight
+                target.weight = weight
+                relayout(state)
+            end,
+            release = function()
+                if drag_start and state.split_weight then
+                    save_split(split_key(state), state.split_weight)
+                end
+                drag_start = nil
+            end,
+        })
+    end
     vim.w[state.container_win].lvim_frame = true
     vim.w[state.container_win].lvim_frame_owner = tostring(state)
     vim.w[state.container_win].lvim_frame_modal = state.cfg.mode == "float"
@@ -3420,6 +3546,17 @@ local function open_windows(state)
             state.preview_panel = pan
         else
             state.list_panel = state.list_panel or pan
+        end
+    end
+    -- the divider as the user left it last time (see the divider helpers): the preview's remembered share of the width
+    if state.preview_panel and state.list_panel and state.preview_side ~= "dynamic" then
+        -- (one of the two carries a fixed share, the other takes the rest: the divider moves that share)
+        local target = (state.preview_panel.weight and state.preview_panel) or (state.list_panel.weight and state.list_panel)
+        if target then
+            state._weight_loaded = true
+            state.split_target = target
+            state.split_weight = saved_weight(state)
+            target.weight = state.split_weight or target.weight
         end
     end
     apply_dock_height(state, state.preview_side) -- the configured docked height for the INITIAL stack direction
@@ -4447,6 +4584,14 @@ function restack_panels(state)
     state.panels = docked
     for _, pan in ipairs(docked) do
         pan.weight = pan.size and (pan.size.width or {}).fixed or nil
+        -- the divider the user dragged (or left that way last time) wins over the finder's default share
+        if pan.weight then
+            if state.split_weight == nil and not state._weight_loaded then
+                state._weight_loaded = true
+                state.split_weight = saved_weight(state)
+            end
+            pan.weight = state.split_weight or pan.weight
+        end
     end
     apply_dock_height(state, state.preview_side)
     state.sectors = build_sectors(state)
@@ -4507,6 +4652,10 @@ local function close(state)
         return
     end
     state._closed = true
+    if state._mouse_region then
+        require("lvim-utils.mouse").del_region(state._mouse_region)
+        state._mouse_region = nil
+    end
     -- Whether WE hold focus must be decided BEFORE the windows go: closing a focused float makes Neovim pick a
     -- fallback window on the spot (the editor), so a check made afterwards always answers "no" and the origin
     -- restore below never runs. That is why a popup opened from a panel dropped the user into the buffer behind
