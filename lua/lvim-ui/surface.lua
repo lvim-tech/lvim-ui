@@ -3351,6 +3351,29 @@ local function open_windows(state)
                         right_gravity = false,
                     })
                 end
+                -- The hint in an empty field ("type to search…"): a band names its own `placeholder`, and a picker's prompt
+                -- gets the default one. It sits over the first cells of the field and goes away with the first character.
+                local hint = band.placeholder
+                if hint == nil and band.filetype == "lvim-picker-prompt" then
+                    hint = state.cfg.placeholder or "type to search…"
+                end
+                if hint and hint ~= "" then
+                    local hint_ns = api.nvim_create_namespace("lvim_ui_input_hint")
+                    local function sync_hint()
+                        if not api.nvim_buf_is_valid(band.buf) then
+                            return
+                        end
+                        api.nvim_buf_clear_namespace(band.buf, hint_ns, 0, -1)
+                        if (api.nvim_buf_get_lines(band.buf, 0, 1, false)[1] or "") == "" then
+                            pcall(api.nvim_buf_set_extmark, band.buf, hint_ns, 0, 0, {
+                                virt_text = { { hint, band.placeholder_hl or "LvimUiPickerHint" } },
+                                virt_text_pos = "overlay",
+                            })
+                        end
+                    end
+                    sync_hint()
+                    api.nvim_create_autocmd({ "TextChangedI", "TextChanged" }, { buffer = band.buf, callback = sync_hint })
+                end
                 if band.on_change then
                     api.nvim_create_autocmd({ "TextChangedI", "TextChanged" }, {
                         buffer = band.buf,
