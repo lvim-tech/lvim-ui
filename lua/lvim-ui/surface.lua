@@ -354,6 +354,10 @@ local DEFAULT_KEYS = {
     preview_next = "<C-n>", -- rotate: right → left → dynamic (the peek above the dock) → hidden → right
     preview_prev = "<C-p>", -- rotate the other way
     toggle_preview = "<C-e>", -- HIDE ↔ show the preview (no-op while the preview is `dynamic`)
+    divider_left = { "<S-Left>", "<C-Left>" }, -- MOVE the divider between the list and the preview (remembered, like a drag)
+    divider_right = { "<S-Right>", "<C-Right>" },
+    divider_up = { "<S-Up>", "<C-Up>" }, -- the peek above the list: taller
+    divider_down = { "<S-Down>", "<C-Down>" }, -- …and shorter
     -- SCROLL the preview while the LIST keeps the focus (the fzf-lua / Magit model) — see `scroll_preview`.
     preview_scroll_down = "<C-d>", -- half a screen down
     preview_scroll_up = "<C-u>", -- half a screen up
@@ -2392,6 +2396,20 @@ local function set_keys(state)
         map(pan.buf, K.preview_prev, function()
             state.rotate_preview(-1)
         end)
+        -- MOVE the divider between the list and the preview (the keyboard's drag)
+        -- (`state.nudge_split` is set once the frame's reflow exists, a bit further down)
+        map(pan.buf, K.divider_left, function()
+            state.nudge_split(-1)
+        end)
+        map(pan.buf, K.divider_right, function()
+            state.nudge_split(1)
+        end)
+        map(pan.buf, K.divider_up, function()
+            state.nudge_split(1, true)
+        end)
+        map(pan.buf, K.divider_down, function()
+            state.nudge_split(-1, true)
+        end)
         -- HIDE ↔ show the preview (no-op while `dynamic`)
         map(pan.buf, K.toggle_preview, function()
             if state.toggle_preview then
@@ -2469,6 +2487,8 @@ local function set_keys(state)
                 end
                 local m = vim.fn.getmousepos()
                 if m.winid ~= pan.win or m.line < 1 or not (pan.win and api.nvim_win_is_valid(pan.win)) then
+                    -- not on this panel: the frame's chrome (the divider beside it) may claim the click
+                    require("lvim-utils.mouse").region_press(m)
                     return
                 end
                 local line = math.min(m.line, api.nvim_buf_line_count(pan.buf))
@@ -2546,6 +2566,7 @@ local function set_keys(state)
         end
         local m = vim.fn.getmousepos()
         if m.winid ~= state.container_win then
+            require("lvim-utils.mouse").region_press(m)
             return
         end
         local col0 = m.column - 1
@@ -2895,11 +2916,49 @@ end
 ---@param state table
 ---@return string
 local function split_key(state)
+    if state.cfg.split_key then
+        return tostring(state.cfg.split_key) .. "|" .. tostring(state.preview_side or "right")
+    end
     local t = state.cfg.title
     if type(t) == "table" then
         t = t.text or t[1]
     end
     return tostring(t or "frame") .. "|" .. tostring(state.preview_side or "right")
+end
+
+--- What a finder is remembered under, without the side of its preview (the side itself is remembered under it too).
+---@param state table
+---@return string
+local function split_base(state)
+    if state.cfg.split_key then
+        return tostring(state.cfg.split_key)
+    end
+    local t = state.cfg.title
+    if type(t) == "table" then
+        t = t.text or t[1]
+    end
+    return tostring(t or "frame")
+end
+
+--- The side the preview was left on last time ("right", "left" or "dynamic" — the peek above), or nil.
+---@param state table
+---@return string|nil
+local function saved_side(state)
+    local v = load_splits()[split_base(state) .. "|side"]
+    return (v == "right" or v == "left" or v == "dynamic") and v or nil
+end
+
+--- Remember the side the preview is on now.
+---@param state table
+local function save_side(state)
+    local side = state.preview_side
+    if side == "right" or side == "left" or side == "dynamic" then
+        state._preferred_side = side -- a view swap later on (lvim-space) docks it here too
+        local t = load_splits()
+        if t[split_base(state) .. "|side"] ~= side then
+            save_split(split_base(state) .. "|side", side)
+        end
+    end
 end
 
 --- The remembered share for this finder, as the preview panel's weight (nil = the default).
@@ -2908,6 +2967,20 @@ end
 local function saved_weight(state)
     local w = tonumber(load_splits()[split_key(state)])
     return (w and w >= 0.15 and w <= 0.85) and w or nil
+end
+
+--- The share of the two panels' width the panel `target` has now, as a fraction (its weight when it has one).
+---@param state table
+---@param target table
+---@return number
+local function current_share(state, target)
+    if target.weight then
+        return target.weight
+    end
+    local other = (target == state.preview_panel) and state.list_panel or state.preview_panel
+    local wt = api.nvim_win_get_width(target.win)
+    local wo = (other and other.win and api.nvim_win_is_valid(other.win)) and api.nvim_win_get_width(other.win) or wt
+    return wt / math.max(1, wt + wo)
 end
 
 --- Re-fit the floating panels to the container's CURRENT size and re-render the chrome. Called when the
@@ -2957,6 +3030,67 @@ local function relayout(state)
     for i = 1, #state.panels do
         render_panel(state, i)
     end
+end
+
+--- Move the divider between the list and the preview one step (`dir` -1 = left, +1 = right) — the keyboard way of dragging
+--- it. The size is remembered once the keys have rested (not on every press).
+---@param state table
+---@param dir integer
+local function nudge_split(state, dir, vertical)
+    if state.preview_side == "dynamic" then
+        -- the peek above the list has no divider: the same keys make it taller / shorter (remembered like the width)
+        local d = state.dyn
+        if not (d and d.win and api.nvim_win_is_valid(d.win)) then
+            return
+        end
+        -- step from the CAP (the most the peek may grow to), not from its fitted height: a short file shows a short peek
+        local base = state.peek_cap or state.peek_max()
+        state.peek_cap = math.max(5, math.min(vim.o.lines - 6, base + dir * 2))
+        state.peek_resize()
+        if state._split_timer then
+            state._split_timer:stop()
+            state._split_timer:close()
+        end
+        state._split_timer = vim.defer_fn(function()
+            state._split_timer = nil
+            if state.peek_cap then
+                save_split(split_base(state) .. "|peek", state.peek_cap)
+            end
+        end, 1500)
+        return
+    end
+    if vertical then
+        return
+    end
+    local target = state.split_target
+    if
+        not (
+            target
+            and target.win
+            and api.nvim_win_is_valid(target.win)
+            and state.panels
+            and #state.panels == 2
+            and not state.preview_hidden
+        )
+    then
+        return
+    end
+    -- the panel that carries the share: on the right the divider going left makes it wider, on the left the other way
+    local sign = (state.panels[2] == target) and -dir or dir
+    local weight = math.min(0.85, math.max(0.15, current_share(state, target) + sign * 0.03))
+    state.split_weight = weight
+    target.weight = weight
+    relayout(state)
+    if state._split_timer then
+        state._split_timer:stop()
+        state._split_timer:close()
+    end
+    state._split_timer = vim.defer_fn(function()
+        state._split_timer = nil
+        if state.split_weight then
+            save_split(split_key(state), state.split_weight)
+        end
+    end, 1500)
 end
 
 -- ─── open / close ─────────────────────────────────────────────────────────────
@@ -3286,7 +3420,7 @@ local function open_windows(state)
     -- The container is a non-focusable float, so Neovim hands a click on its chrome (the divider between the panels,
     -- the gutters) to the window beneath — the editor — and focus leaves the frame. Registered with the global
     -- mouse layer, the chrome swallows such a click instead (see `lvim-utils.mouse.add_region`).
-    if not docked then
+    do
         state._mouse_region = "lvim-ui:" .. tostring(state)
         local mouse = require("lvim-utils.mouse")
         --- The divider between the list and the preview: its screen column, and whether the pointer is on it.
@@ -3312,23 +3446,40 @@ local function open_windows(state)
             if state._closed or not (w and api.nvim_win_is_valid(w)) then
                 return false
             end
-            local c = api.nvim_win_get_config(w)
-            if not (c.relative and c.relative ~= "") then
+            -- only the divider itself is claimed (the bands and the footer keep their own clicks)
+            if not on_divider(m) then
                 return false
             end
-            local pos = api.nvim_win_get_position(w)
-            local g = state._geom or {}
-            local ct, cr, cb, cl = util.insets(g.cbord or util.resolve_border("none"))
-            local r, col = m.screenrow - 1, m.screencol - 1
-            return r >= pos[1]
-                and r < pos[1] + c.height + ct + cb
-                and col >= pos[2]
-                and col < pos[2] + c.width + cl + cr
+            local c = api.nvim_win_get_config(w)
+            -- what is under the pointer decides: this frame's OWN windows (a panel, a band, the footer) take their clicks
+            -- themselves, and a float stacked above the frame (a popup) too; the editor, or the panel of a zone the frame
+            -- is stacked over (the msgarea), do not — the chrome claims those
+            local top = m.winid
+            if top and top ~= 0 and api.nvim_win_is_valid(top) and top ~= w then
+                -- (the frame's own panels do not veto: their rings reach into the divider's columns)
+                for _, band in ipairs(state.header_bands or {}) do
+                    if band.win == top then
+                        return false
+                    end
+                end
+                if top == state._footer_win or (state.dyn and state.dyn.win == top) then
+                    return false
+                end
+                local tc = api.nvim_win_get_config(top)
+                if tc.relative and tc.relative ~= "" and (tc.zindex or 50) >= (c.zindex or 50) then
+                    return false
+                end
+            end
+            return true
         end, {
             press = function(m)
                 local target = state.split_target
-                if on_divider(m) and target and target.weight and target.win and api.nvim_win_is_valid(target.win) then
-                    drag_start = { w = api.nvim_win_get_width(target.win), weight = target.weight, col = m.screencol }
+                if on_divider(m) and target and target.win and api.nvim_win_is_valid(target.win) then
+                    drag_start = {
+                        w = api.nvim_win_get_width(target.win),
+                        weight = current_share(state, target),
+                        col = m.screencol,
+                    }
                     return true
                 end
                 drag_start = nil
@@ -3345,12 +3496,20 @@ local function open_windows(state)
                 local dir = (state.panels[2] == target) and -1 or 1
                 local w = drag_start.w + dir * (m.screencol - drag_start.col)
                 local weight = math.min(0.85, math.max(0.15, drag_start.weight * math.max(4, w) / math.max(1, drag_start.w)))
-                if math.abs(weight - (state.split_weight or target.weight)) < 0.004 then
+                if math.abs(weight - (state.split_weight or target.weight or drag_start.weight)) < 0.004 then
                     return
                 end
                 state.split_weight = weight
                 target.weight = weight
-                relayout(state)
+                -- the drag runs inside an `expr` mapping (text is locked there: the chrome cannot be rewritten), so the
+                -- reflow is done right after it — once, however many moves arrive meanwhile
+                if not state._reflow_pending then
+                    state._reflow_pending = true
+                    vim.schedule(function()
+                        state._reflow_pending = false
+                        relayout(state)
+                    end)
+                end
             end,
             release = function()
                 if drag_start and state.split_weight then
@@ -3508,6 +3667,22 @@ local function open_windows(state)
                         end,
                     })
                 end
+                -- the divider's keys also work from a prompt (insert mode: a finder lives there)
+                do
+                    local K2 = state.keys or DEFAULT_KEYS
+                    for _, spec in ipairs({
+                        { K2.divider_left, -1 },
+                        { K2.divider_right, 1 },
+                        { K2.divider_up, 1, true },
+                        { K2.divider_down, -1, true },
+                    }) do
+                        for _, l in ipairs(type(spec[1]) == "table" and spec[1] or { spec[1] }) do
+                            pcall(vim.keymap.set, { "n", "i" }, l, function()
+                                state.nudge_split(spec[2], spec[3])
+                            end, { buffer = band.buf, nowait = true, silent = true })
+                        end
+                    end
+                end
                 if band.keys then
                     pcall(band.keys, band.buf, state)
                 end
@@ -3549,14 +3724,19 @@ local function open_windows(state)
         end
     end
     -- the divider as the user left it last time (see the divider helpers): the preview's remembered share of the width
-    if state.preview_panel and state.list_panel and state.preview_side ~= "dynamic" then
+    -- (set whatever side the preview opens on: a finder that opens on the peek above is rotated to a docked side later)
+    if state.preview_panel and state.list_panel then
         -- (one of the two carries a fixed share, the other takes the rest: the divider moves that share)
-        local target = (state.preview_panel.weight and state.preview_panel) or (state.list_panel.weight and state.list_panel)
+        local target = (state.preview_panel.weight and state.preview_panel)
+            or (state.list_panel.weight and state.list_panel)
+            or state.preview_panel -- neither has a fixed share: the preview takes one once the divider is moved
         if target then
-            state._weight_loaded = true
             state.split_target = target
+            state._weight_key = split_key(state)
             state.split_weight = saved_weight(state)
-            target.weight = state.split_weight or target.weight
+            if state.preview_side ~= "dynamic" then
+                target.weight = state.split_weight or target.weight
+            end
         end
     end
     apply_dock_height(state, state.preview_side) -- the configured docked height for the INITIAL stack direction
@@ -3600,6 +3780,7 @@ local function open_windows(state)
         end
         apply_preview_side(state)
         refocus_list(state)
+        save_side(state) -- the side it was left on is where it opens next time
     end
     --- SCROLL the preview WITHOUT focusing it — the fzf-lua / Magit model, and the ONLY way to read past a
     --- preview's first screen from the list. A preview panel is `hide_cursor`: it has no cursor to scroll
@@ -3653,9 +3834,28 @@ local function open_windows(state)
     ---@param visible boolean  true = dock the preview beside the list, false = park it
     ---@param side? "right"|"left"  where to dock when showing (default: keep the current side)
     state.set_preview_visible = function(visible, side)
-        if not state.preview_panel or state.preview_side == "dynamic" then
+        if not state.preview_panel then
             return
         end
+        -- the side the user left it on last time wins over the consumer's configured one; when that is the peek above
+        -- the dock, a view with a preview shows the peek, and one without hides it
+        local pref = state._preferred_side
+        if pref == "dynamic" and (state.cfg.host ~= nil or state.cfg.position ~= nil or state.cfg.mode == "split") then
+            if visible and state.preview_side ~= "dynamic" then
+                state.preview_side = "dynamic"
+                state.preview_hidden = false
+                apply_preview_side(state)
+            elseif not visible and state.preview_side == "dynamic" then
+                state.preview_side = "right"
+                state.preview_hidden = true
+                apply_preview_side(state)
+            end
+            return
+        end
+        if state.preview_side == "dynamic" then
+            return
+        end
+        side = (pref == "right" or pref == "left") and pref or side
         if side == "right" or side == "left" then
             state.preview_side = side
         end
@@ -3665,6 +3865,26 @@ local function open_windows(state)
         end
         state.preview_hidden = hidden
         apply_preview_side(state)
+    end
+    -- The side the preview was left on last time: right, left or above (the dynamic peek).
+    if state.preview_panel then
+        local side = saved_side(state)
+        if side then
+            state._preferred_side = side
+            if state.preview_side == "hide" then
+                -- starts hidden: `set_preview_visible` brings it back on the remembered side (`_preferred_side`)
+                state._preferred_side = state._preferred_side
+            elseif state.preview_side ~= side then
+                local docked_surface = state.cfg.host ~= nil or state.cfg.position ~= nil or state.cfg.mode == "split"
+                if side ~= "dynamic" or docked_surface then
+                    state.preview_side = side
+                    state.preview_hidden = false
+                    if side ~= "dynamic" then
+                        apply_preview_side(state)
+                    end
+                end
+            end
+        end
     end
     -- Opened directly into a non-docked preview state (open_windows built BOTH panels): drop the docked preview
     -- now. `hide` as an initial side = start hidden on the default side.
@@ -4292,6 +4512,11 @@ function dyn_geom(state)
     local hs = state.cfg.preview_heights
     local capf = (hs and hs.vertical) or 0.5
     local cfgcap = math.max(3, capf <= 1 and math.floor(vim.o.lines * capf) or math.floor(capf))
+    if not state.peek_cap then
+        local saved = tonumber(load_splits()[split_base(state) .. "|peek"])
+        state.peek_cap = saved and math.max(5, math.floor(saved)) or false
+    end
+    cfgcap = state.peek_cap or cfgcap
     local top = L.row -- the container's top screen row (an editor statusline would sit at top-1)
     -- The peek floats ABOVE the DOCK, in the editor's own space (that is the whole point: the list keeps the
     -- dock, the file gets the screen). It needs REAL room — it shows the file's own buffer, so every plugin
@@ -4585,9 +4810,11 @@ function restack_panels(state)
     for _, pan in ipairs(docked) do
         pan.weight = pan.size and (pan.size.width or {}).fixed or nil
         -- the divider the user dragged (or left that way last time) wins over the finder's default share
-        if pan.weight then
-            if state.split_weight == nil and not state._weight_loaded then
-                state._weight_loaded = true
+        if pan.weight or pan == state.split_target then
+            -- the remembered share is per side of the preview: read it again when the preview moves to another side
+            local key = split_key(state)
+            if state._weight_key ~= key then
+                state._weight_key = key
                 state.split_weight = saved_weight(state)
             end
             pan.weight = state.split_weight or pan.weight
@@ -5712,6 +5939,16 @@ function M.open(cfg)
     }
     state.close = function()
         close(state)
+    end
+    state.nudge_split = function(dir, vertical)
+        nudge_split(state, dir, vertical)
+    end
+    -- re-fit the peek float after its cap changed
+    state.peek_max = function()
+        return dyn_geom(state).cap
+    end
+    state.peek_resize = function()
+        dyn_show(state)
     end
     -- (SINGLE AREA OCCUPANT) A cmdline dock that HOSTS in the zone (auto-host `host == nil`, or an explicit host
     -- fn) is the ONE app the zone holds at a time: opening a new one EVICTS the previous (a picker gives way to a

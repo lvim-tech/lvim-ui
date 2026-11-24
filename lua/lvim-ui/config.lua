@@ -222,6 +222,10 @@ return {
         preview_next = "<C-n>", -- rotate the preview's side: right → left → dynamic → hidden → right …
         preview_prev = "<C-p>", -- rotate the other way
         toggle_preview = "<C-e>", -- hide ↔ show the preview (no-op while it is `dynamic`)
+        divider_up = { "<S-Up>", "<C-Up>" }, -- the peek above the list: taller
+        divider_down = { "<S-Down>", "<C-Down>" }, -- the peek above the list: shorter
+        divider_left = { "<S-Left>", "<C-Left>" }, -- move the divider between the list and the preview left (remembered)
+        divider_right = { "<S-Right>", "<C-Right>" }, -- …and right
         preview_scroll_down = "<C-d>", -- scroll the preview half a screen down — the list keeps the cursor
         preview_scroll_up = "<C-u>", -- …and up
 
