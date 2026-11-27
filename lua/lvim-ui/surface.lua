@@ -689,6 +689,7 @@ local function build_bands(spec, footer, add_air)
                 input = true,
                 prompt = bar.prompt,
                 prompt_hl = bar.prompt_hl, -- the prompt badge highlight (else a neutral default)
+                placeholder = bar.placeholder, -- the hint in the empty field
                 input_hl = bar.input_hl, -- the typed-area Normal highlight (else the peek normal)
                 on_change = bar.on_change,
                 keys = bar.keys,

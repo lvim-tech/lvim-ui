@@ -49,7 +49,7 @@ local function nav_keys(st, id, arrow)
 end
 
 --- Create a form provider.
----@param opts { rows: Row[], on_change?: fun(row: Row), ico?: table, cursorline_hl?: string, pad?: integer, initial_row?: integer|string, on_move?: fun(row: Row?), on_cursor?: fun(), on_action_close?: fun(confirmed: boolean|nil, result: any) }
+---@param opts { rows: Row[], on_change?: fun(row: Row), on_reorder?: fun(row: Row, order: Row[]), ico?: table, cursorline_hl?: string, pad?: integer, initial_row?: integer|string, on_move?: fun(row: Row?), on_cursor?: fun(), on_action_close?: fun(confirmed: boolean|nil, result: any) }
 ---       cursorline_hl: name a cursorline highlight group (e.g. a bg-only one) so the hover changes only the
 ---       background and a row's own fg highlights survive; default = the frame's yellow "list hover".
 ---@return table provider
@@ -123,6 +123,40 @@ function M.new(opts)
                 r.label = (ok and type(res) == "string") and res or ""
             end
         end
+    end
+
+    --- Move the focused row up / down among its siblings when it is `movable` (a row of a list the person may put in another order —
+    --- lvim-commander's columns): the neighbour must be movable too, so a movable group never crosses the rows around it. The cursor stays on
+    --- the row, and `on_reorder(row, order)` tells the consumer the new order of the whole list. Returns true when the key was this row's.
+    ---@param delta integer
+    ---@return boolean
+    local function reorder(delta)
+        local r = flat()[cur_line()]
+        if not (r and r.movable) then
+            return false
+        end
+        local at
+        for i, x in ipairs(model) do
+            if x == r then
+                at = i
+            end
+        end
+        local nb = at and model[at + delta]
+        if not (nb and nb.movable) then
+            return true -- the edge of the movable rows: nothing to do
+        end
+        model[at], model[at + delta] = nb, r
+        flat_cache = nil
+        refresh()
+        for line, x in ipairs(flat()) do
+            if x == r and pan and pan.win and api.nvim_win_is_valid(pan.win) then
+                pcall(api.nvim_win_set_cursor, pan.win, { line, 0 })
+            end
+        end
+        if opts.on_reorder then
+            pcall(opts.on_reorder, r, model)
+        end
+        return true
     end
 
     local function move(delta)
@@ -610,8 +644,15 @@ function M.new(opts)
             map(nav_keys(st, "up", "<Up>"), function()
                 move(-1)
             end)
-            map({ "<CR>" }, function()
+            map({ "<CR>", "<Space>" }, function()
                 activate(st)
+            end)
+            -- reorder a `movable` row: J / K (or Shift with the arrows) as in lvim-commander's own column list
+            map({ "J", "<S-Down>" }, function()
+                reorder(1)
+            end)
+            map({ "K", "<S-Up>" }, function()
+                reorder(-1)
             end)
             -- ←/→ cycle a select/segmented value (← back, → forward); on a toolbar `bar` row they instead move
             -- the focused button. ⌫ also cycles a value backward (the documented key).

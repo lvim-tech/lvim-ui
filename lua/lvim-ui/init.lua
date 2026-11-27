@@ -101,6 +101,7 @@ end
 ---@field tab_bar_actions? table[]   -- tabs: trailing affordance buttons at the END of the tab bar (e.g. a `+` new-tab), each { name, icon?, key?, hl?, run(st) }
 ---@field callback? fun(...): any    -- result callback (signature varies per presenter)
 ---@field on_change? fun(row: table) -- tabs: fired on every typed-row edit
+---@field on_reorder? fun(row: table, order: table[]) -- tabs: a row with `movable = true` was moved (J / K, Shift-arrows) among the movable rows; `order` is the whole list now
 ---@field subtitle? string|table|table[]|(fun(): string|table|table[]|nil)  -- tabs / select: message line(s) under the title. A string, ONE line `{ text, type?, hl?, icon?, blank_below? }`, or a LIST of such lines. `type` ∈ "info"|"warn"|"error" (predefined fg colour); `hl` overrides; `icon` is fronted when given. In `tabs` it may instead be a FUNCTION — a LIVE subtitle, re-evaluated on every recalc / tab switch (see `header_spec`).
 ---@field default? any               -- input: initial value
 ---@field value? any                 -- input: alias for default
@@ -1138,6 +1139,7 @@ function M.tabs(opts)
             -- Focus a specific row on open (jump-to): a row `name` or index in the initially-active tab.
             initial_row = opts.initial_row,
             on_change = opts.on_change,
+            on_reorder = opts.on_reorder,
             cursorline_hl = opts.cursorline_hl,
             pad = opts.pad, -- body content lpad (default 2); a compact picker can drop it (e.g. 0)
             -- a footer key-hint legend tracks the focused row: re-notify on cursor move (legend only, not the
