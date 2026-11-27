@@ -64,6 +64,14 @@ views have a preview (lvim-space's files list vs its projects / workspaces / tab
 is built once at open — pass `preview_side = "hide"` to start parked — so a view change neither creates nor
 destroys a window.
 
+The **divider** between the list and its preview moves with the mouse (drag the line) and with `<S-Left>` / `<S-Right>`
+(or `<C-Left>` / `<C-Right>`; a step is 3 %, the share stays between 15 % and 85 %). A finder remembers it by its title (and the
+side of its preview) in `$XDG_STATE_HOME/lvim-ui/splits.json`. Any surface with two panels can use it, preview or not:
+`divider = { first = "left", second = "right", weight = 0.5, on_change = function(weight) … end }` (the block ids of the
+two panels; `weight` is the share of the one that has a fixed `size.width`; `on_change` receives the new share and, when
+given, replaces the finder file — the consumer keeps it). `st.set_split(weight)` puts the line at a share without
+remembering it, for a consumer that swaps what the panels show (lvim-commander does it per tab).
+
 A TABBED panel reaches the same seam through its handle: `handle.set_preview_visible(visible, side?)`.
 Pair it with `on_tab_change = function(index, id) … end` — a distinct event from `on_item_change`, which
 is cursor movement: switching tabs need not move the cursor, so chrome that depends on WHICH tab is

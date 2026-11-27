@@ -1906,7 +1906,20 @@ local function focus_sector(state, i)
         state.focus = { kind = "center", panel = p }
         focus_panel_win(state, p)
     else
-        sec.band._sel = sec.band._sel or 1
+        if not sec.band._sel then
+            -- First time in this bar: land on the ACTIVE button (the current tab / view), else the first real
+            -- button — never on a separator (a caption such as `FILES`), which would leave nothing lit.
+            local first, active
+            for bi, b in ipairs(sec.band.buttons or {}) do
+                if b.type ~= "separator" and (b.run or b.name or b.key or b.active ~= nil) then
+                    first = first or bi
+                    if b.active then
+                        active = bi
+                    end
+                end
+            end
+            sec.band._sel = active or first or 1
+        end
         state.focus = { kind = "bar", band = sec.band, where = sec.where }
         if state.container_win and api.nvim_win_is_valid(state.container_win) then
             -- Mark this as a frame-driven focus so the container's WinEnter hook does NOT bounce us into
@@ -2972,6 +2985,21 @@ local function saved_weight(state)
     return (w and w >= 0.15 and w <= 0.85) and w or nil
 end
 
+--- Remember the divider where it is now: the consumer's own `cfg.divider.on_change(weight)` when it keeps it (the
+--- commander, per tab), else the finder file.
+---@param state table
+local function persist_split(state)
+    if not state.split_weight then
+        return
+    end
+    local dv = state.cfg.divider
+    if dv and dv.on_change then
+        pcall(dv.on_change, state.split_weight)
+    else
+        save_split(split_key(state), state.split_weight)
+    end
+end
+
 --- The share of the two panels' width the panel `target` has now, as a fraction (its weight when it has one).
 ---@param state table
 ---@param target table
@@ -3091,7 +3119,7 @@ local function nudge_split(state, dir, vertical)
     state._split_timer = vim.defer_fn(function()
         state._split_timer = nil
         if state.split_weight then
-            save_split(split_key(state), state.split_weight)
+            persist_split(state)
         end
     end, 1500)
 end
@@ -3516,7 +3544,7 @@ local function open_windows(state)
             end,
             release = function()
                 if drag_start and state.split_weight then
-                    save_split(split_key(state), state.split_weight)
+                    persist_split(state)
                 end
                 drag_start = nil
             end,
@@ -3719,8 +3747,12 @@ local function open_windows(state)
     state.preview_side = state.cfg.preview_side -- the live preview position (rotate_preview cycles it)
     -- Capture the persistent list + preview panel refs, so the preview can be DROPPED (hide / dynamic) and
     -- RE-DOCKED at runtime without losing them (the scratch buffers outlive their windows).
+    -- `cfg.divider = { first, second, weight?, on_change? }` makes ANY two panels (by block id) a list / preview pair
+    -- for the divider alone: dragged with the mouse and moved with the keys, the share of `first` kept by the consumer
+    -- (`on_change(weight)`), not by the finder file. The two-panel commander uses it.
+    local dv = state.cfg.divider
     for _, pan in ipairs(state.panels) do
-        if pan.id == "preview" then
+        if (dv and pan.id == dv.second) or (not dv and pan.id == "preview") then
             state.preview_panel = pan
         else
             state.list_panel = state.list_panel or pan
@@ -3736,7 +3768,7 @@ local function open_windows(state)
         if target then
             state.split_target = target
             state._weight_key = split_key(state)
-            state.split_weight = saved_weight(state)
+            state.split_weight = (dv and dv.weight) or saved_weight(state)
             if state.preview_side ~= "dynamic" then
                 target.weight = state.split_weight or target.weight
             end
@@ -5947,6 +5979,19 @@ function M.open(cfg)
     end
     state.nudge_split = function(dir, vertical)
         nudge_split(state, dir, vertical)
+    end
+    --- Put the divider at `weight` (the share of the panel that carries it) without remembering it — a consumer that
+    --- swaps what the panels show (a tab) restores its own share this way.
+    ---@param weight number
+    state.set_split = function(weight)
+        local target = state.split_target
+        if not (target and weight) then
+            return
+        end
+        weight = math.min(0.85, math.max(0.15, weight))
+        state.split_weight = weight
+        target.weight = weight
+        relayout(state)
     end
     -- re-fit the peek float after its cap changed
     state.peek_max = function()
