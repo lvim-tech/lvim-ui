@@ -2612,7 +2612,9 @@ local function set_keys(state)
         end
         local clashes = {}
         for _, l in ipairs(type(km.key) == "table" and km.key or { km.key }) do
-            if nav_reserved[l] then
+            -- `moves = true`: the keymap IS cursor movement (a calendar's `j`/`k` = a week down/up), so it takes the key
+            -- over by design; the guard only exists to stop an ACTION (checkout, drop, …) from hiding behind a nav key
+            if nav_reserved[l] and not km.moves then
                 clashes[#clashes + 1] = l
             end
         end
@@ -5492,7 +5494,9 @@ local function open_native_split(state)
     for _, km in ipairs(cfg.keymaps or {}) do
         local clashes = {}
         for _, l in ipairs(type(km.key) == "table" and km.key or { km.key }) do
-            if nav_reserved[l] then
+            -- `moves = true`: the keymap IS cursor movement (a calendar's `j`/`k` = a week down/up), so it takes the key
+            -- over by design; the guard only exists to stop an ACTION (checkout, drop, …) from hiding behind a nav key
+            if nav_reserved[l] and not km.moves then
                 clashes[#clashes + 1] = l
             end
         end
