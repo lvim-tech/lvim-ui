@@ -121,26 +121,42 @@ function M.update(pan)
         sb.buf = api.nvim_create_buf(false, true)
         vim.bo[sb.buf].bufhidden = "wipe"
     end
+    -- the window: moved only when its place or size changed
+    local place = table.concat({ cfg.row, cfg.col, cfg.height, cfg.zindex }, ":")
     if sb.win and api.nvim_win_is_valid(sb.win) then
-        pcall(api.nvim_win_set_config, sb.win, cfg)
+        if sb.place ~= place then
+            pcall(api.nvim_win_set_config, sb.win, cfg)
+        end
     else
         sb.win = api.nvim_open_win(sb.buf, false, cfg)
         vim.wo[sb.win].winblend = 0
         vim.w[sb.win].lvim_frame = true -- managed UI: a "close all floats" helper leaves it alone
+        sb.painted = nil
+        sb.ring = nil
     end
+    sb.place = place
     -- the ring's own colour behind the thumb: the panel's border group is the ring's
-    local ring = (vim.wo[pan.win].winhighlight or ""):match("FloatBorder:([%w_]+)") or "LvimUiPeekBorder"
-    vim.wo[sb.win].winhighlight = "Normal:" .. ring
+    local ring_group = (vim.wo[pan.win].winhighlight or ""):match("FloatBorder:([%w_]+)") or "LvimUiPeekBorder"
+    if sb.ring ~= ring_group then
+        vim.wo[sb.win].winhighlight = "Normal:" .. ring_group
+        sb.ring = ring_group
+    end
+    local bar = math.max(1, math.min(h, math.floor(h * h / s.total)))
+    local max_off = s.total - s.rows
+    local at = math.min(h - bar, math.floor(math.min(s.off, max_off) * (h - bar) / max_off))
+    local group_name = pan.id == "preview" and "LvimUiScrollPreviewThumb" or "LvimUiScrollThumb"
+    -- the thumb: painted again only when its length, its place or its colour changed (a scroll that moves it by less than a cell paints nothing)
+    local painted = table.concat({ h, at, bar, group_name }, ":")
+    if sb.painted == painted then
+        return
+    end
+    sb.painted = painted
     local lines = {}
     for i = 1, h do
         lines[i] = " "
     end
     api.nvim_buf_set_lines(sb.buf, 0, -1, false, lines)
     api.nvim_buf_clear_namespace(sb.buf, ns, 0, -1)
-    local bar = math.max(1, math.min(h, math.floor(h * h / s.total)))
-    local max_off = s.total - s.rows
-    local at = math.min(h - bar, math.floor(math.min(s.off, max_off) * (h - bar) / max_off))
-    local group_name = pan.id == "preview" and "LvimUiScrollPreviewThumb" or "LvimUiScrollThumb"
     for r = at, at + bar - 1 do
         api.nvim_buf_set_extmark(sb.buf, ns, r, 0, { end_row = r, end_col = 1, hl_group = group_name, priority = 100 })
     end
@@ -153,6 +169,13 @@ function M.attach(pan, on)
     pan.sb_on = on
     if not group then
         group = api.nvim_create_augroup("LvimUiScrollbar", { clear = true })
+        -- a closed window is forgotten (`by_win` would keep its panel for ever)
+        api.nvim_create_autocmd("WinClosed", {
+            group = group,
+            callback = function(ev)
+                by_win[tonumber(ev.match)] = nil
+            end,
+        })
         api.nvim_create_autocmd("WinScrolled", {
             group = group,
             callback = function()
