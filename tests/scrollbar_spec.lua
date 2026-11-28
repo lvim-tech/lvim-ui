@@ -92,3 +92,37 @@ it("is not made for a panel the surface switched it off for", function()
     eq(0, #thumb_floats())
     vim.api.nvim_win_close(pan.win, true)
 end)
+
+describe("lvim-ui.scrollbar: an update that changes nothing paints nothing")
+
+it("leaves the thumb's buffer alone when the thumb is where it was, and moves it when it moved", function()
+    local lines = {}
+    for i = 1, 200 do
+        lines[i] = "row " .. i
+    end
+    local off = 0
+    local pan = panel(lines, 10, {
+        scroll = function()
+            return { off = off, total = 200, rows = 10 }
+        end,
+    })
+    sb.attach(pan, true)
+    sb.update(pan)
+    local buf = pan.sb.buf
+    local tick = vim.api.nvim_buf_get_changedtick(buf)
+    for _ = 1, 100 do
+        sb.update(pan)
+    end
+    eq(tick, vim.api.nvim_buf_get_changedtick(buf), "nothing was painted again")
+    -- a scroll too small to move the thumb a cell: nothing painted either
+    off = 1
+    sb.update(pan)
+    eq(tick, vim.api.nvim_buf_get_changedtick(buf), "less than a cell")
+    -- a big one moves it
+    off = 190
+    sb.update(pan)
+    truthy(vim.api.nvim_buf_get_changedtick(buf) ~= tick, "the thumb moved")
+    local marks = vim.api.nvim_buf_get_extmarks(buf, vim.api.nvim_create_namespace("lvim_ui_scrollbar"), 0, -1, {})
+    truthy(#marks >= 1 and marks[1][2] > 5, "it is at the bottom")
+    sb.detach(pan)
+end)
