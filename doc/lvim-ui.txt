@@ -61,14 +61,15 @@ longest common prefix and then list.
 `require("lvim-ui.preview").new({ item = … })`) and an optional
 `preview_side = "right"|"left"|"dynamic"` (`"hide"` starts it parked — see
 below). The block plugs into the
-chassis preview machinery — <Tab> / <C-l> move between the panels, <C-e>
-hides the preview, <C-n>/<C-p> rotate its side, and <C-d>/<C-u> scroll it half
-a screen WITHOUT leaving the list — a preview panel hides its cursor, so this
+chassis preview machinery — <Tab> / <C-l> move between the panels, <C-p>
+hides and shows the preview (wherever it is turned to), <C-w> turns it (right,
+left, the peek above), and <C-d>/<C-u> scroll it half a screen, <C-e>/<C-y> one
+line, WITHOUT leaving the list — a preview panel hides its cursor, so this
 is the only way to read past its first screen without spending a <Tab>.
 
 A surface with a preview block can also DOCK or PARK it from code, on a LIVE
 surface: `st.set_preview_visible(visible, side?)` — idempotent (unlike the
-interactive <C-e> toggle) and focus-neutral. It exists for a consumer that
+interactive <C-p> toggle) and focus-neutral. It exists for a consumer that
 swaps the CONTENT of one surface between views where only some views have a
 preview (lvim-space's files list vs its projects / workspaces / tabs lists):
 the preview panel is built once at open — pass `preview_side = "hide"` to
@@ -382,7 +383,7 @@ Merges {opts} into the live config in place; every reader
 (`require("lvim-ui.config")`) sees the effective values. Optional — the defaults
 work as-is. See the README for the FULL default config; the option set is
 documented as `LvimUiConfig` in `lua/lvim-ui/config.lua` (border, content_border,
-separator, group_border, chevrons, size, backdrop, title_line, counter,
+scrollbar, separator, group_border, chevrons, size, backdrop, title_line, counter,
 title_pos, tint, icons, labels, keys, …).
 
 A centred float popup is MODAL by default (`trap_focus = true`): while it is open,

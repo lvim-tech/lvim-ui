@@ -53,12 +53,12 @@ several extend to their longest common prefix and then list.
 `ui.tabs` can additionally host a PREVIEW panel beside the tab content: pass `preview = <provider>` (a
 surface content provider, typically built on `require("lvim-ui.preview").new({ item = … })`) and an optional
 `preview_side = "right"|"left"|"dynamic"` (`"hide"` starts it parked — see below). The block plugs into the chassis preview machinery — `<Tab>`
-/ `<C-l>` move between the panels, `<C-e>` hides the preview, `<C-n>`/`<C-p>` rotate its side, and
-`<C-d>`/`<C-u>` scroll it half a screen **without leaving the list** — a preview panel hides its
+/ `<C-l>` move between the panels, `<C-p>` hides and shows the preview (wherever it is turned to), `<C-w>` turns it (right → left → the peek
+above), and `<C-d>`/`<C-u>` scroll it half a screen, `<C-e>`/`<C-y>` one line, **without leaving the list** — a preview panel hides its
 cursor, so this is the only way to read past its first screen without spending a `<Tab>`.
 
 A surface with a preview block can also **dock or park it from code**, on a LIVE surface:
-`st.set_preview_visible(visible, side?)` — idempotent (unlike the interactive `<C-e>` toggle) and
+`st.set_preview_visible(visible, side?)` — idempotent (unlike the interactive `<C-p>` toggle) and
 focus-neutral. It exists for a consumer that swaps the CONTENT of one surface between views where only some
 views have a preview (lvim-space's files list vs its projects / workspaces / tabs lists): the preview panel
 is built once at open — pass `preview_side = "hide"` to start parked — so a view change neither creates nor
@@ -389,6 +389,11 @@ require("lvim-ui").setup({
     -- is a 1-cell inset on every side — geometry the frame draws, not padding baked into the rows — and the
     -- frame derives its air rows from it (a side the ring spaces gets no extra blank row).
     content_border = { " ", " ", " ", " ", " ", " ", " ", " " },
+    -- The SCROLLBAR of the panels of a surface: a one-column thumb in the blank ring right of the panel, shown while there is more than the
+    -- window shows. `true` / `false` for every panel, or `{ list = true, preview = true }` for each kind (on by default). A surface may say its
+    -- own through `cfg.scrollbar` (same shapes); a panel that keeps its own window onto a longer list gives `provider.scroll(pan) ->
+    -- { off, total, rows?, top?, bottom? }` (the rows above the first shown, all the rows, how many show, and the window rows that are not the list).
+    scrollbar = { list = true, preview = true },
     -- Inter-panel divider between adjacent content panels (auto-oriented: h = side-by-side, v = stacked);
     -- false disables it, a plain string is used for both axes.
     separator = { h = "│", v = "─", hl = "LvimUiPeekBorder" },
@@ -398,7 +403,7 @@ require("lvim-ui").setup({
     separator_hl = "LvimUiPeekBorder",
     -- Overflow-chevron glyphs a bar shows at its edges when its buttons don't all fit.
     chevrons = { left = "󰅁", right = "󰅂" },
-    -- May the user ENTER the `dynamic` peek float (the position <C-n>/<C-p> rotate into)? Default false: the
+    -- May the user ENTER the `dynamic` peek float (the position <C-w> turns it into)? Default false: the
     -- float is there to be read while moving through the list; true makes it a focusable stop.
     peek_enter = false,
     -- Surface GEOMETRY and BACKDROP per layout (float / area / bottom) are NOT here — they live in the single
@@ -477,11 +482,13 @@ require("lvim-ui").setup({
         menu_confirm = { "<CR>", "<Space>" },
         zone_escape = { "<C-k>", "<C-w>k" }, -- leave the message zone when focused in it
         -- The PREVIEW keys, all live from the LIST (the preview never takes the focus for these):
-        preview_next = "<C-n>", -- rotate the preview's side: right → left → dynamic → …
-        preview_prev = "<C-p>", -- rotate the other way
-        toggle_preview = "<C-e>", -- hide ↔ show the preview (no-op while it is `dynamic`)
+        preview_next = "<C-w>", -- turn the preview: right → left → dynamic (the peek above) → right … (it only turns)
+        preview_prev = false, -- turn it the other way (unbound by default: set a key to have it)
+        toggle_preview = "<C-p>", -- hide ↔ show the preview, wherever it is turned to (the peek above too)
         preview_scroll_down = "<C-d>", -- scroll the preview half a screen down — the list keeps the cursor
         preview_scroll_up = "<C-u>", -- …and up
+        preview_scroll_line_down = "<C-e>", -- scroll the preview one line down — a smooth scroll
+        preview_scroll_line_up = "<C-y>", -- …and up
         tabs = { next = "l", prev = "h" },
         select = { confirm = "<CR>", cancel = "<Esc>" },
         multiselect = { toggle = "<Space>", confirm = "<CR>", cancel = "<Esc>" },

@@ -76,6 +76,9 @@ return {
     -- rows from this (see surface.lua) — a side the ring spaces gets no extra blank row — so changing this key
     -- to "none" or a glyph border keeps the spacing correct on its own.
     content_border = { " ", " ", " ", " ", " ", " ", " ", " " },
+    -- The SCROLLBAR of the panels of a surface: a thumb in the blank ring right of the panel, shown when there is more than the window shows.
+    -- `true` / `false` for every panel, or `{ list = true, preview = true }` for each kind. A surface may say its own (`cfg.scrollbar`, same shapes).
+    scrollbar = { list = true, preview = true },
     -- THE single configurable source for the INTER-PANEL divider — the rule drawn BETWEEN adjacent content
     -- panels (a picker's list ↔ preview). The chassis reads it as the per-surface default, so changing it here
     -- re-divides every multi-panel surface on the next open. AUTO-ORIENTED: `h` is the glyph between side-by-side
@@ -219,15 +222,17 @@ return {
         menu_confirm = { "<CR>", "<Space>" }, -- activate the focused button
         zone_escape = { "<C-k>", "<C-w>k" }, -- leave the message zone (blur back up) when focused in it
         -- The PREVIEW keys, all live from the LIST (the preview never takes the focus for these):
-        preview_next = "<C-n>", -- rotate the preview's side: right → left → dynamic → hidden → right …
-        preview_prev = "<C-p>", -- rotate the other way
-        toggle_preview = "<C-e>", -- hide ↔ show the preview (no-op while it is `dynamic`)
+        preview_next = "<C-w>", -- turn the preview: right → left → dynamic (the peek above) → right … (it only turns)
+        preview_prev = false, -- turn it the other way (unbound by default: set a key to have it)
+        toggle_preview = "<C-p>", -- hide ↔ show the preview, wherever it is turned to (the peek above too)
         divider_up = { "<S-Up>", "<C-Up>" }, -- the peek above the list: taller
         divider_down = { "<S-Down>", "<C-Down>" }, -- the peek above the list: shorter
         divider_left = { "<S-Left>", "<C-Left>" }, -- move the divider between the list and the preview left (remembered)
         divider_right = { "<S-Right>", "<C-Right>" }, -- …and right
         preview_scroll_down = "<C-d>", -- scroll the preview half a screen down — the list keeps the cursor
         preview_scroll_up = "<C-u>", -- …and up
+        preview_scroll_line_down = "<C-e>", -- scroll the preview one line down — a smooth scroll
+        preview_scroll_line_up = "<C-y>", -- …and up
 
         tabs = {
             next = "l",

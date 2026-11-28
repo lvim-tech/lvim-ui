@@ -243,6 +243,8 @@ local cursor_registered = false
 -- not "<C-d>": `:normal!` takes no key NOTATION — it would run the letters n-o-r-m-a-l on the buffer.
 local CTRL_D = "\4"
 local CTRL_U = "\21"
+local CTRL_E = "\5"
+local CTRL_Y = "\25"
 
 --- The currently-open cmdline / area-docked surface, if any. The msgarea/cmdline zone hosts ONE app at a time —
 --- opening a new area dock EVICTS the previous (a picker gives way to a shell, and back). Module-level (there is
@@ -350,10 +352,10 @@ local DEFAULT_KEYS = {
     -- CONSUMER concern (each finder/panel owns which keys open, in which split, and where focus lands), so every
     -- consumer PASSES them via `cfg.keys` (nil here → the binding below no-ops). The chassis still owns the
     -- open(mode) MECHANISM (default_open → provider `selection()` by path/lnum/col, or `cfg.on_open(mode,item)`).
-    -- ROTATE the preview through five positions (right → below → left → above → dynamic → …), live:
-    preview_next = "<C-n>", -- rotate: right → left → dynamic (the peek above the dock) → hidden → right
-    preview_prev = "<C-p>", -- rotate the other way
-    toggle_preview = "<C-e>", -- HIDE ↔ show the preview (no-op while the preview is `dynamic`)
+    -- ROTATE the preview through its positions, live (it only turns: hiding it is `toggle_preview`):
+    preview_next = "<C-w>", -- rotate: right → left → dynamic (the peek above the dock) → right
+    preview_prev = false, -- (the other way round: unbound by default; set a key to have it)
+    toggle_preview = "<C-p>", -- HIDE ↔ show the preview, wherever it is turned to (the peek above too)
     divider_left = { "<S-Left>", "<C-Left>" }, -- MOVE the divider between the list and the preview (remembered, like a drag)
     divider_right = { "<S-Right>", "<C-Right>" },
     divider_up = { "<S-Up>", "<C-Up>" }, -- the peek above the list: taller
@@ -361,6 +363,8 @@ local DEFAULT_KEYS = {
     -- SCROLL the preview while the LIST keeps the focus (the fzf-lua / Magit model) — see `scroll_preview`.
     preview_scroll_down = "<C-d>", -- half a screen down
     preview_scroll_up = "<C-u>", -- half a screen up
+    preview_scroll_line_down = "<C-e>", -- one line down — a smooth scroll
+    preview_scroll_line_up = "<C-y>", -- one line up
 }
 
 --- The RESOLVED value of a chassis key `id` — DEFAULT_KEYS overlaid by the GLOBAL `config.keys`. For a hosted
@@ -1759,6 +1763,7 @@ local function render_panel(state, idx)
     if pan.provider and pan.provider.update then
         pcall(pan.provider.update, pan, L)
         clamp_view(pan)
+        require("lvim-ui.scrollbar").update(pan) -- (it owns its window: no `paint`, so the thumb is put here)
         return
     end
     local lines, hls = {}, {}
@@ -1818,6 +1823,7 @@ function M.paint(pan, lines, hls)
             })
         end
     end
+    require("lvim-ui.scrollbar").update(pan)
     if pan.after_paint then
         pcall(pan.after_paint, pan)
     end
@@ -2326,8 +2332,10 @@ local function set_keys(state)
     local function map(buf, lhs, fn)
         used[buf] = used[buf] or {}
         for _, l in ipairs(type(lhs) == "table" and lhs or { lhs }) do
-            vim.keymap.set("n", l, fn, { buffer = buf, nowait = true, silent = true })
-            used[buf][l] = true
+            if l then -- a key set to `false` is switched off
+                vim.keymap.set("n", l, fn, { buffer = buf, nowait = true, silent = true })
+                used[buf][l] = true
+            end
         end
     end
     -- `lock_panel`: a MODAL panel — only the keys we bound act; every other normal-mode key (motions,
@@ -2441,6 +2449,17 @@ local function set_keys(state)
         map(pan.buf, K.preview_scroll_up, function()
             if state.scroll_preview then
                 state.scroll_preview(-1)
+            end
+        end)
+        -- … and one line at a time
+        map(pan.buf, K.preview_scroll_line_down, function()
+            if state.scroll_preview then
+                state.scroll_preview(1, true)
+            end
+        end)
+        map(pan.buf, K.preview_scroll_line_up, function()
+            if state.scroll_preview then
+                state.scroll_preview(-1, true)
             end
         end)
         -- HIDE-CURSOR list movement: on a hide-cursor panel the native cursor keys are locked
@@ -2776,6 +2795,7 @@ local function place_panels(state, L)
                 wc.zindex = state.zindex + 1
             end
             pcall(api.nvim_win_set_config, pan.win, wc)
+            require("lvim-ui.scrollbar").update(pan)
         end
     end
     -- A PARKED preview (hidden / `dynamic`) is NOT in `state.panels`, so the loop above skips it — and its
@@ -2798,6 +2818,7 @@ local function place_panels(state, L)
             local lz = (lw and api.nvim_win_is_valid(lw)) and api.nvim_win_get_config(lw).zindex
             wc.zindex = math.max(1, (lz or ((state.zindex or 50) + 1)) - 1)
             pcall(api.nvim_win_set_config, pv.win, wc)
+            require("lvim-ui.scrollbar").hide(pv) -- parked behind the list: no thumb for it
         end
     end
     -- The `dynamic` peek floats ABOVE the list, so a reflow that MOVES the surface (the msgarea growing under it
@@ -3128,7 +3149,7 @@ end
 
 -- forward declarations: `open_panel_win`'s `pan.refresh` and the state methods inside `open_windows` reference
 -- these (the dynamic peek / restack helpers); their definitions follow below.
-local dyn_geom, dyn_update, dyn_show, dyn_hide, dyn_enable, dyn_disable, restack_panels, apply_preview_side, refocus_list
+local dyn_geom, dyn_update, dyn_show, dyn_hide, dyn_scrollbar, dyn_enable, dyn_disable, restack_panels, apply_preview_side, refocus_list
 
 --- Open (or re-open) ONE center panel's window over its computed rect + apply the window-local chrome. Used
 --- both at open and when a panel is re-docked at runtime (the preview returning from a `hide`/`dynamic` state).
@@ -3168,6 +3189,11 @@ local function open_panel_win(state, pan, i, pl, has_input, docked)
     wc.focusable = not docked
     wc.zindex = not docked and (state.zindex + 1) or nil
     pan.win = api.nvim_open_win(pan.buf, false, wc)
+    -- the scrollbar in the ring to the right of the panel (configurable: `config.scrollbar`, `cfg.scrollbar`)
+    do
+        local sbar = require("lvim-ui.scrollbar")
+        sbar.attach(pan, sbar.enabled(state.cfg.scrollbar, pan.id == "preview" and "preview" or "list"))
+    end
     -- Mark EVERY panel window (float-mode too, not just docked) as managed UI — same as the container — so a
     -- generic "close all floating windows" / "focus next float" helper skips it instead of tearing the panel
     -- out from under the frame.
@@ -3793,26 +3819,17 @@ local function open_windows(state)
         -- peek would be squeezed against its top edge (and, holding the file's real buffer, would take the file's
         -- own autocmds down with it: `E36: Not enough room`). A float rotates between the two docked sides.
         local docked_surface = state.cfg.host ~= nil or state.cfg.position ~= nil or state.cfg.mode == "split"
-        -- the cycle ends in `hide` (the preview parked): right → left → [dynamic →] hide → right, either way round
-        local order = docked_surface and { "right", "left", "dynamic", "hide" } or { "right", "left", "hide" }
-        local cur = state.preview_hidden and "hide" or (state.preview_side or "right")
+        -- the rotation only TURNS the preview: right → left → [dynamic →] right, either way round; hiding it is `toggle_preview`,
+        -- whatever side it is on (a hidden preview stays hidden while it is turned — it comes back where it was left)
+        local order = docked_surface and { "right", "left", "dynamic" } or { "right", "left" }
+        local cur = state.preview_side or "right"
         local ci = 1
         for i, s in ipairs(order) do
             if s == cur then
                 ci = i
             end
         end
-        local nxt = order[((ci - 1 + dir) % #order) + 1]
-        if nxt == "hide" then
-            state.preview_hidden = true
-            -- the side it returns to: a docked one (the peek has no docked place to come back to)
-            if state.preview_side == "dynamic" then
-                state.preview_side = "right"
-            end
-        else
-            state.preview_hidden = false
-            state.preview_side = nxt
-        end
+        state.preview_side = order[((ci - 1 + dir) % #order) + 1]
         apply_preview_side(state)
         refocus_list(state)
         save_side(state) -- the side it was left on is where it opens next time
@@ -3825,10 +3842,11 @@ local function open_windows(state)
     --- Scrolls whichever window HOLDS the preview right now: the docked panel, or the `dynamic` peek float.
     --- No-op while the preview is hidden, or when the surface has none.
     ---@param dir integer  +1 half a screen down, -1 half a screen up
-    state.scroll_preview = function(dir)
+    ---@param line? boolean  scroll ONE line instead of half a screen (`<C-e>` / `<C-y>`: a smooth scroll)
+    state.scroll_preview = function(dir, line)
         local win
         if state.preview_side == "dynamic" then
-            win = state.dyn and state.dyn.win
+            win = state.dyn and not state.preview_hidden and state.dyn.win
         elseif not state.preview_hidden and state.preview_panel then
             win = state.preview_panel.win
         end
@@ -3840,14 +3858,17 @@ local function open_windows(state)
         -- `win_call` fires no Win/BufEnter — so the cursor module never sees a focus change and the list keeps
         -- the hardware cursor. Redraw explicitly: nothing else marks a non-current, non-focusable float dirty.
         api.nvim_win_call(win, function()
-            vim.cmd("normal! " .. (dir > 0 and CTRL_D or CTRL_U))
+            if line then
+                vim.cmd("normal! " .. (dir > 0 and CTRL_E or CTRL_Y))
+            else
+                vim.cmd("normal! " .. (dir > 0 and CTRL_D or CTRL_U))
+            end
         end)
         api.nvim__redraw({ win = win, flush = true })
     end
-    --- Toggle the preview HIDDEN ↔ shown (the `hide` position). A no-op while `dynamic` (its peek owns the
-    --- preview); only the docked sides hide. The last docked side returns on un-hide.
+    --- Toggle the preview HIDDEN ↔ shown, wherever it is turned to (the peek above the list too). The side it was on returns on un-hide.
     state.toggle_preview = function()
-        if not state.preview_panel or state.preview_side == "dynamic" then
+        if not state.preview_panel then
             return
         end
         state.preview_hidden = not state.preview_hidden
@@ -4601,6 +4622,10 @@ function dyn_show(state)
     if not d or state._closed or d._positioning then
         return
     end
+    -- the preview is hidden (`toggle_preview`, wherever it is turned to): no peek until it is shown again
+    if state.preview_hidden then
+        return dyn_hide(state)
+    end
     local g = dyn_geom(state)
     if not g.fits then
         -- No honest room for a peek (a small window, or a float with little space around it). Showing it anyway
@@ -4677,6 +4702,7 @@ function dyn_show(state)
             border = DYN_BORDER,
         })
     end
+    dyn_scrollbar(state)
     -- A non-current FLOAT ignores cursor positioning (it always shows from line 1). Briefly FOCUS the float to
     -- place its cursor on the entry, then restore focus — synchronous, so nothing redraws in between.
     -- `_positioning` makes the focus-change autocmds' dyn_show re-entry a no-op (so it can't reset what we set).
@@ -4706,12 +4732,30 @@ end
 ---@param state table
 function dyn_hide(state)
     local d = state.dyn
+    if d and d.sbpan then
+        require("lvim-ui.scrollbar").detach(d.sbpan)
+    end
     if d and d.win and api.nvim_win_is_valid(d.win) then
         pcall(api.nvim_win_close, d.win, true)
     end
     if d then
         d.win = nil
     end
+end
+
+--- The scrollbar of the peek: a thumb in its last text column (the peek has no ring of its own), while the file is longer than it shows.
+---@param state table
+function dyn_scrollbar(state)
+    local d = state.dyn
+    if not (d and d.win and api.nvim_win_is_valid(d.win)) then
+        return
+    end
+    local sbar = require("lvim-ui.scrollbar")
+    d.sbpan = d.sbpan or { id = "preview", sb_inside = true }
+    local pan = d.sbpan
+    pan.win, pan.buf = d.win, api.nvim_win_get_buf(d.win)
+    sbar.attach(pan, sbar.enabled(state.cfg.scrollbar, "preview"))
+    sbar.update(pan)
 end
 
 --- Move an OPEN dynamic float to the surface's current geometry (after a reflow), keeping its height unless
@@ -4738,6 +4782,7 @@ function dyn_reposition(state)
         height = h,
         border = DYN_BORDER,
     })
+    dyn_scrollbar(state)
 end
 
 --- Turn the dynamic peek ON: a `CursorMoved` on the list follows the selection; a global `WinEnter` shows the
@@ -4886,7 +4931,7 @@ end
 ---@param state table
 function apply_preview_side(state)
     restack_panels(state)
-    if state.preview_side == "dynamic" then
+    if state.preview_side == "dynamic" and not state.preview_hidden then
         dyn_enable(state)
     else
         dyn_disable(state)
@@ -4914,6 +4959,15 @@ local function close(state)
         return
     end
     state._closed = true
+    do
+        local sbar = require("lvim-ui.scrollbar")
+        for _, p in ipairs(state.panels or {}) do
+            sbar.detach(p)
+        end
+        if state.preview_panel then
+            sbar.detach(state.preview_panel)
+        end
+    end
     if state._mouse_region then
         require("lvim-utils.mouse").del_region(state._mouse_region)
         state._mouse_region = nil
