@@ -799,7 +799,7 @@ local function is_area_dock(cfg)
 end
 
 --- Resolve the consumer-supplied count for the title / footer counter. `cfg.count` is an integer, a
---- `{ current, total }` pair, or a function returning either; re-evaluated on every read so a live counter
+--- `{ current, total, pos? }` pair (`pos`: the row of the cursor), or a function returning either; re-evaluated on every read so a live counter
 --- (filter / tab change) tracks the content.
 ---@param cfg table
 ---@return integer current, integer total
@@ -809,11 +809,11 @@ local function resolve_count(cfg)
         local ok, r = pcall(c)
         c = ok and r or nil
     end
-    local cur, tot = 0, 0
+    local cur, tot, pos = 0, 0, nil
     if type(c) == "number" then
         tot = c
     elseif type(c) == "table" then
-        cur, tot = c.current or 0, c.total or 0
+        cur, tot, pos = c.current or 0, c.total or 0, c.pos
     end
     -- `count_follows_cursor`: the FIRST content panel's cursor row IS the counter's `current`, so the counter
     -- reads "<row>/<total>" (a live "item N of M" indicator). `cfg._cursor_row` is kept up to date by the
@@ -821,16 +821,20 @@ local function resolve_count(cfg)
     if cfg.count_follows_cursor and tot > 0 then
         cur = math.min(math.max(cfg._cursor_row or 1, 1), tot)
     end
-    return cur, tot
+    return cur, tot, pos
 end
 
 --- The counter text ("8" or "3/8") from the resolved count, or nil when there is nothing to show (total 0).
 ---@param cfg table
 ---@return string|nil
 local function counter_text(cfg)
-    local cur, tot = resolve_count(cfg)
+    local cur, tot, pos = resolve_count(cfg)
     if tot <= 0 then
         return nil
+    end
+    -- `pos`: the row the cursor is on — "7/25", and with a filter "7/12 (25)" (of the rows shown, then of all of them)
+    if pos and pos > 0 and cur > 0 then
+        return cur == tot and ("%d/%d"):format(pos, tot) or ("%d/%d (%d)"):format(pos, cur, tot)
     end
     return cur > 0 and ("%d/%d"):format(cur, tot) or tostring(tot)
 end
