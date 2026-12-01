@@ -163,7 +163,8 @@ end
 ---@return table provider
 function M.new(opts)
     opts = opts or {}
-    local cur_file -- the file currently shown (set the winbar only when it changes)
+    local cur_file -- the file currently shown (the winbar is built only when it changes)
+    local cur_winbar -- ... and the winbar text it got: put back whenever the window lost it (swapping the buffer in resets it)
     local frame -- the owning frame state (captured from pan.frame), so the nav keys can reach it
     local nav_buf -- the buffer the nav keys are currently bound on (nil = none)
     local augroup -- the WinEnter/WinLeave group that adds/removes the nav keys
@@ -270,13 +271,24 @@ function M.new(opts)
             if dir ~= "." and dir ~= "" then
                 wb = wb .. "%#LvimUiPeekFileBar# " .. dir
             end
-            vim.wo[pan.win].winbar = wb .. "%#LvimUiPeekFileBar#%="
+            cur_winbar = wb .. "%#LvimUiPeekFileBar#%="
+        end
+        -- A snapshot of the file is swapped for its real buffer a moment later, and `nvim_win_set_buf` hands the window that buffer's own
+        -- (empty) winbar: so the bar is asserted on EVERY call, not only when the file changes — else it is there for the first file and
+        -- gone for the rest.
+        if cur_winbar and vim.wo[pan.win].winbar ~= cur_winbar then
+            vim.wo[pan.win].winbar = cur_winbar
         end
         local pn = opts.number or "normal"
         vim.wo[pan.win].number = pn == "normal" or pn == "relative"
         vim.wo[pan.win].relativenumber = pn == "relative"
         vim.wo[pan.win].signcolumn = "no" -- diagnostic signs live in the list panel, not here
         vim.wo[pan.win].foldcolumn = "0"
+        -- no number column: the text still starts ONE cell in (as in lfz and lvc) — a window-local statuscolumn is PADDING (the
+        -- preview's own background runs under it, in step with the block), not a margin. With numbers, `place` writes its own.
+        if pn == "none" then
+            vim.wo[pan.win].statuscolumn = " "
+        end
         -- mark it a preview window so sticky-context plugins (treesitter-context) skip it — else the
         -- context header floats up out of this small pane over the statusline / the buffer above.
         -- Only ONE window may be the preview window (E590): with both the docked preview and the dynamic peek
@@ -291,7 +303,9 @@ function M.new(opts)
         -- Keep FloatBorder mapped to the tinted peek-border group (set by open_panel_win): swapping the
         -- file buffer in here re-sets winhighlight, so without this the content-border ring loses its tint
         -- and reads as borderless next to the list panel.
-        vim.wo[pan.win].winhighlight = "Normal:LvimUiPeekNormal,CursorLine:LvimUiCursorLine,FloatBorder:LvimUiPeekBorder"
+        -- (the group that was there stays: the peek float above the list is divided from it by the picker's red rule, `LvimUiPickerSeparator`)
+        local border = (vim.wo[pan.win].winhighlight or ""):match("FloatBorder:([%w_]+)") or "LvimUiPeekBorder"
+        vim.wo[pan.win].winhighlight = "Normal:LvimUiPeekNormal,CursorLine:LvimUiCursorLine,FloatBorder:" .. border
     end
 
     --- Drop this preview's match marks from `win`.
@@ -419,6 +433,7 @@ function M.new(opts)
         -- re-rendered into a FRESH window (the dynamic peek float, recreated on each show), which has no winbar.
         reset = function()
             cur_file = nil
+            cur_winbar = nil
             remove_nav()
             if augroup then
                 pcall(api.nvim_del_augroup_by_id, augroup)
