@@ -323,30 +323,28 @@ function M.open(spec)
     -- Register this workspace in the shared `<Leader>m` dock menu (a COEXISTING tab entry), so every
     -- workspace — rest / db / git / forge — is reachable from one place. `show` focuses the tab when open,
     -- else restores it (when the consumer gave a `restore`). Registered once per id; the closures read live
-    -- state. Guarded: no lvim-utils.dock (or an older one) ⇒ silently skip.
+    -- state.
     do
-        local ok_dock, dock = pcall(require, "lvim-utils.dock")
-        if ok_dock and type(dock.register_tab) == "function" then
-            local restore = spec.restore
-            pcall(dock.register_tab, {
-                id = id,
-                name = (spec.menu and spec.menu.name) or (spec.editor and spec.editor.name) or id,
-                icon = spec.menu and spec.menu.icon,
-                show = function()
-                    if M.is_open(id) then
-                        M.focus(id)
-                    elseif restore then
-                        restore()
-                    end
-                end,
-                is_current = function()
-                    return M.current() == id
-                end,
-                is_alive = function()
-                    return M.is_open(id) or restore ~= nil
-                end,
-            })
-        end
+        local dock = require("lvim-utils.dock")
+        local restore = spec.restore
+        pcall(dock.register_tab, {
+            id = id,
+            name = (spec.menu and spec.menu.name) or (spec.editor and spec.editor.name) or id,
+            icon = spec.menu and spec.menu.icon,
+            show = function()
+                if M.is_open(id) then
+                    M.focus(id)
+                elseif restore then
+                    restore()
+                end
+            end,
+            is_current = function()
+                return M.current() == id
+            end,
+            is_alive = function()
+                return M.is_open(id) or restore ~= nil
+            end,
+        })
     end
 
     local handle = { id = id, tab = tab, editor = editor, existing = false }

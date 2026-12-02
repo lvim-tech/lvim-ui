@@ -284,8 +284,8 @@ end
 ---@param layout "float"|"area"|"bottom"
 ---@return { height?: table, width?: table }
 function M.size_spec(layout)
-    local ok, uconf = pcall(require, "lvim-utils.config")
-    local g = (ok and uconf and uconf.dock and uconf.dock.geometry and uconf.dock.geometry[layout]) or {}
+    local uconf = require("lvim-utils.config")
+    local g = (uconf.dock and uconf.dock.geometry and uconf.dock.geometry[layout]) or {}
     local function dim(v, auto)
         if type(v) ~= "number" then
             return nil
@@ -2291,12 +2291,10 @@ local function apply_dock_height(state, side)
     -- (cfg.size is normalised once at open, so we set the fields compute_geom reads directly; relayout
     -- re-reserves the host.)
     local auto = true
-    local ok_c, uconf = pcall(require, "lvim-utils.config")
-    if ok_c then
-        local g = (((uconf or {}).dock or {}).geometry or {})[backdrop_layout(state.cfg)]
-        if g and g.height_auto ~= nil then
-            auto = g.height_auto == true
-        end
+    local uconf = require("lvim-utils.config")
+    local g = ((uconf.dock or {}).geometry or {})[backdrop_layout(state.cfg)]
+    if g and g.height_auto ~= nil then
+        auto = g.height_auto == true
     end
     if auto then
         state.cfg.auto_height = true
@@ -5882,8 +5880,8 @@ function M.open(cfg)
     -- every frame made `apply_dock_height` re-assert auto/max height on panels that never asked for it (the
     -- installer, the control center …) — they opened, then re-fitted a row later, which reads as a flicker.
     if cfg.preview_heights == nil and cfg.preview_side ~= nil then
-        local ok_c, uconf = pcall(require, "lvim-utils.config")
-        local g = (ok_c and uconf and uconf.dock and uconf.dock.geometry and uconf.dock.geometry[backdrop_layout(cfg)])
+        local uconf = require("lvim-utils.config")
+        local g = (uconf.dock and uconf.dock.geometry and uconf.dock.geometry[backdrop_layout(cfg)])
             or {}
         if type(g.height) == "number" or type(g.height_peek) == "number" then
             cfg.preview_heights = {
