@@ -170,8 +170,8 @@ M.CONTENT_BORDER = CONTENT_BORDER
 --- UP TO the shared float slot (0.9 × 0.7 by default) instead of a private constant.
 ---@return { width?: number, height?: number }
 local function float_geo()
-    local ok, uconf = pcall(require, "lvim-utils.config")
-    return (ok and uconf and uconf.dock and uconf.dock.geometry and uconf.dock.geometry.float) or {}
+    local uconf = require("lvim-utils.config")
+    return (uconf.dock and uconf.dock.geometry and uconf.dock.geometry.float) or {}
 end
 
 -- (The old public `lvim-ui.M.size(layout)` façade is GONE — geometry is fully centralized. There is ONE
@@ -2685,9 +2685,7 @@ function M.new(instance_cfg)
     instance_cfg = instance_cfg or {}
     -- Per-instance highlight overrides apply immediately — lvim-utils highlights are named groups.
     if type(instance_cfg.highlights) == "table" then
-        pcall(function()
-            require("lvim-utils.highlight").register(instance_cfg.highlights, true)
-        end)
+        pcall(hl.register, instance_cfg.highlights, true)
     end
     -- The rest becomes per-open DEFAULTS merged under each opts (opts wins, via tbl_deep_extend "keep").
     local defaults = {}
