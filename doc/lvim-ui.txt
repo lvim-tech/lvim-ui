@@ -31,6 +31,9 @@ and owns no feature of its own.
 lvim-installer (recommended) — open the Plugins tab and install it: >vim
     :LvimInstaller plugins
 <
+lvim-pack reads the plugin's pack.lua and installs what it requires by itself;
+with vim.pack or any other manager, list those dependencies yourself.
+
 Native (vim.pack): >lua
     vim.pack.add({
         { src = "https://github.com/lvim-tech/lvim-utils" },
