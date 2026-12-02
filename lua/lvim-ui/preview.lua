@@ -149,6 +149,31 @@ local function file_icon(filename)
     return r.glyph, iconlib.on_bg(r, "LvimUiPeekFileIcon") or "LvimUiPeekFileIcon"
 end
 
+--- The bar over a previewed file, as a `winbar` value: filetype icon · name · directory. Public so a consumer
+--- with a preview panel of its own wears the same bar as the finders.
+---@param filename string
+---@return string
+function M.file_winbar(filename)
+    local rel = vim.fn.fnamemodify(filename, ":~:.")
+    local tail = vim.fn.fnamemodify(filename, ":t")
+    local dir = vim.fn.fnamemodify(rel, ":h")
+    local icon, icon_hl = file_icon(filename)
+    local function esc(t)
+        return (t:gsub("%%", "%%%%"))
+    end
+    local wb = "%#LvimUiPeekFileIcon# %#"
+        .. icon_hl
+        .. "#"
+        .. icon
+        .. "%#LvimUiPeekFileIcon# %#LvimUiPeekFile#"
+        .. esc(tail)
+        .. " "
+    if dir ~= "." and dir ~= "" then
+        wb = wb .. "%#LvimUiPeekFileBar# " .. esc(dir)
+    end
+    return wb .. "%#LvimUiPeekFileBar#%="
+end
+
 ---@class LvimUiPreviewOpts
 ---@field item fun(): table|nil   returns the current location { filename, lnum, col, end_lnum?, end_col? }
 ---@field number? string          preview gutter: "none" | "normal" | "relative"
@@ -256,22 +281,7 @@ function M.new(opts)
     local function style(pan, filename)
         if cur_file ~= filename then
             cur_file = filename
-            -- Full-width file winbar: filetype icon · name · directory.
-            local rel = vim.fn.fnamemodify(filename, ":~:.")
-            local tail = vim.fn.fnamemodify(filename, ":t")
-            local dir = vim.fn.fnamemodify(rel, ":h")
-            local icon, icon_hl = file_icon(filename)
-            local wb = "%#LvimUiPeekFileIcon# %#"
-                .. icon_hl
-                .. "#"
-                .. icon
-                .. "%#LvimUiPeekFileIcon# %#LvimUiPeekFile#"
-                .. tail
-                .. " "
-            if dir ~= "." and dir ~= "" then
-                wb = wb .. "%#LvimUiPeekFileBar# " .. dir
-            end
-            cur_winbar = wb .. "%#LvimUiPeekFileBar#%="
+            cur_winbar = M.file_winbar(filename)
         end
         -- A snapshot of the file is swapped for its real buffer a moment later, and `nvim_win_set_buf` hands the window that buffer's own
         -- (empty) winbar: so the bar is asserted on EVERY call, not only when the file changes — else it is there for the first file and

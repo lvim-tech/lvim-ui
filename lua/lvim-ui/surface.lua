@@ -698,6 +698,7 @@ local function build_bands(spec, footer, add_air)
                 on_change = bar.on_change,
                 keys = bar.keys,
                 filetype = bar.filetype,
+                enter = bar.enter, -- `false`: shown, not entered on open (the consumer focuses it on a key)
                 scope_panel = bar.scope_panel, -- narrow the prompt to a single panel's columns (else full width)
                 scope_id = bar.scope_id, -- … or to the panel with this id (rotation-safe — tracks it as it moves)
             }
@@ -1109,6 +1110,50 @@ local function tabline_rows()
     return (stal == 2 or (stal == 1 and #api.nvim_list_tabpages() > 1)) and 1 or 0
 end
 
+--- The dock LAYOUT a surface belongs to — the key its geometry (height / width / backdrop) is read under in the
+--- central `lvim-utils.config.dock.geometry`. Declared here because both the height resolver below and the
+--- backdrop resolver further down need it.
+---@param cfg table
+---@return "area"|"bottom"|"float"
+local function backdrop_layout(cfg)
+    if cfg.position == "cmdline" then
+        return "area"
+    elseif cfg.position == "bottom" then
+        return "bottom"
+    end
+    return "float"
+end
+
+--- The rows a list-with-preview surface keeps when it fits its content: the height follows the LIST, and a short
+--- list would leave a long preview a row or two. Never more than the preview has to show, so nothing is padded
+--- with empty rows: `min(dock.geometry.<layout>.height_min (or slot.height_min), preview content_rows())`.
+--- 0 (no effect) without a docked preview whose provider says `content_rows` (its bar included), for a fixed
+--- height, and for a divider pair.
+---@param cfg table
+---@param panels table[]  the DOCKED panels (a hidden preview, or one turned above, is not among them)
+---@return integer
+local function min_fit_rows(cfg, panels)
+    if not cfg.auto_height or cfg.divider then
+        return 0
+    end
+    local rows = 0
+    for _, pan in ipairs(panels) do
+        if pan.id == "preview" and pan.provider and pan.provider.content_rows then
+            local ok, n = pcall(pan.provider.content_rows)
+            rows = (ok and tonumber(n)) or 0
+        end
+    end
+    if rows <= 0 then
+        return 0
+    end
+    local g = ((require("lvim-utils.config").dock or {}).geometry or {})[backdrop_layout(cfg)] or {}
+    local v = (cfg.slot and cfg.slot.height_min) or g.height_min
+    if type(v) ~= "number" or v <= 0 then
+        return 0
+    end
+    return math.min(v <= 1 and math.floor(vim.o.lines * v) or math.floor(v), rows)
+end
+
 --- divider columns. No window/buffer side effects. `place` overrides position/size for a SPLIT (docked)
 --- frame whose container window already exists: `{ row, col, H }` (screen position + the split height).
 ---@param state table
@@ -1222,6 +1267,12 @@ local function compute_geom(state, place)
     -- prompt: header bands + footer, no center), else the panel stack. Guarding `n == 0` avoids a phantom empty
     -- center row under the input (nat_h_max seeds to 1).
     local center_nat = (n == 0) and 0 or (vertical and (nat_h_sum + sep_w * (n - 1)) or nat_h_max)
+    if n > 0 then
+        local floor = min_fit_rows(cfg, panels) -- VISIBLE rows: the panels' own border rows come on top
+        if floor > 0 then
+            center_nat = math.max(center_nat, floor + max_vborder) -- the max height below still caps it
+        end
+    end
     local content_h = header_h + footer_h + gv + center_nat
     -- A split takes the full height nvim gives it (place.H); a float sizes per auto/explicit height. The
     -- center never shrinks below `min_content_height` VISIBLE rows — counted on the panel content, so the
@@ -2248,20 +2299,6 @@ local function default_open(state, mode)
     api.nvim_win_set_buf(0, buf)
     pcall(api.nvim_win_set_cursor, 0, { item.lnum or 1, math.max(0, (item.col or 1) - 1) })
     pcall(vim.cmd.normal, { "zz", bang = true })
-end
-
---- The dock LAYOUT a surface belongs to — the key its geometry (height / width / backdrop) is read under in the
---- central `lvim-utils.config.dock.geometry`. Declared here because both the height resolver below and the
---- backdrop resolver further down need it.
----@param cfg table
----@return "area"|"bottom"|"float"
-local function backdrop_layout(cfg)
-    if cfg.position == "cmdline" then
-        return "area"
-    elseif cfg.position == "bottom" then
-        return "bottom"
-    end
-    return "float"
 end
 
 --- Set the DOCKED container height from `cfg.preview_heights.horizontal` (a value ≤ 1 is a fraction of the
@@ -3588,7 +3625,7 @@ local function open_windows(state)
     -- An editable input band (see below) takes the initial focus instead of a panel.
     local has_input = false
     for _, band in ipairs(state.header_bands) do
-        if band.input then
+        if band.input and band.enter ~= false then
             has_input = true
             break
         end
@@ -3753,7 +3790,7 @@ local function open_windows(state)
         -- Enter the FIRST input band on open (insert), unless the consumer opted out of focusing.
         if state.cfg.enter ~= false then
             for _, band in ipairs(state.header_bands) do
-                if band.input and band.win and api.nvim_win_is_valid(band.win) then
+                if band.input and band.enter ~= false and band.win and api.nvim_win_is_valid(band.win) then
                     api.nvim_set_current_win(band.win)
                     vim.cmd("startinsert!")
                     break
