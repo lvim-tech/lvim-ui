@@ -1919,6 +1919,19 @@ local function build_sectors(state)
     return s
 end
 
+--- The panel the center is entered on when nothing names one: the LIST beside a preview (a preview docked on the
+--- left is `panels[1]`, and must not take the cursor), else the first panel.
+---@param state table
+---@return integer
+local function primary_panel(state)
+    for i, pan in ipairs(state.panels) do
+        if pan == state.list_panel then
+            return i
+        end
+    end
+    return 1
+end
+
 --- Focus center panel `i`: pick the cursor mode, focus its window, start insert for an editable panel,
 --- fire on_focus. Records it as the current center panel.
 ---@param state table
@@ -2148,7 +2161,7 @@ local function sector_cycle(state, dir)
     -- (1); the preview beside it is reached by panel-nav.
     local tsec = state.sectors[target]
     if tsec and tsec.kind == "center" then
-        state.center_panel = tsec.panel or 1
+        state.center_panel = tsec.panel or primary_panel(state)
     end
     focus_sector(state, target)
 end
@@ -4197,7 +4210,7 @@ local function open_windows(state)
         reposition(state, rect)
     end
     state.sectors = build_sectors(state)
-    state.center_panel = 1
+    state.center_panel = primary_panel(state)
     local function center_idx()
         for si, sec in ipairs(state.sectors) do
             if sec.kind == "center" then
@@ -4374,11 +4387,9 @@ local function open_windows(state)
     set_keys(state)
     -- A non-focusing float (`enter == false`) leaves the cursor in the editor — record the center panel but
     -- do NOT focus it; the consumer focuses later (e.g. a hover entered on the 2nd keypress).
-    if state.cfg.enter == false then
-        state.center_panel = center_idx() or 1
-    elseif has_input then
-        state.center_panel = center_idx() or 1 -- the input band (focused above, in insert) owns the keyboard
-    else
+    -- (`center_panel` stays the primary panel set above when the center is not focused here: a non-focusing float,
+    -- or an input band, focused above in insert, that owns the keyboard.)
+    if state.cfg.enter ~= false and not has_input then
         focus_sector(state, center_idx() or 1)
     end
 
@@ -4557,9 +4568,30 @@ end
 -- and following the list cursor — the native-qf peek). Both drop the docked preview panel; `dynamic` then
 -- drives its own float.
 
--- A single BOTTOM rule (no top/side border) — the SAME look as the docked `above` preview: the file winbar
--- marks the top, a red rule (`LvimUiPickerSeparator`) divides it from what's below. Full container width.
-local DYN_BORDER = { "", "", "", "", "", "─", "", "" }
+-- The peek is a BLOCK like the docked side preview: a blank row above it, the list's own gutters beside it and a
+-- red rule (`LvimUiPickerSeparator`) under it, dividing it from what is below. The file winbar and the text are
+-- exactly as wide as the list's text, never edge to edge.
+
+--- The peek's border: a blank row on top, blank gutters where the list has them, the rule at the bottom.
+---@param g table  `dyn_geom` result
+---@return table
+local function dyn_border(g)
+    local function blank(on)
+        return on and { " ", "LvimUiPeekNormal" } or ""
+    end
+    local l, r = g.left, g.right
+    local blank_row = { " ", "LvimUiPeekNormal" }
+    return {
+        blank(l),
+        blank_row,
+        blank(r),
+        blank(r),
+        blank(r),
+        { "─", "LvimUiPickerSeparator" },
+        blank(l),
+        blank(l),
+    }
+end
 
 --- The dynamic float's column/width, the container top, and the CONTENT-height cap. The float floats over the
 --- editor, so it is capped to LEAVE the top of the editor + its statusline VISIBLE (so you can still navigate to
@@ -4625,17 +4657,34 @@ function dyn_geom(state)
     -- none (`laststatus=0`, as on the dashboard) a free row is a slit the buffer underneath shows through, so
     -- the bottom rule then sits right on the container.
     local gap = 1 + status_above(top, state)
-    local cap = math.min(cfgcap, top - gap - 2)
+    local pad = 1 -- the blank row over the peek
+    local cap = math.min(cfgcap, top - gap - pad - 2)
+    -- Beside the peek the same gutters as beside the list, so the two line up.
+    local _, cr, _, cl = util.insets(L.cbord)
+    local outer = cl + L.W + cr
+    local col, width, left, right = L.col, outer, 0, 0
+    local pl = L.panels and L.panels[1]
+    if pl then
+        local _, _, _, ll = util.insets(util.resolve_border(pl.border))
+        local from = math.max(0, pl.col + ll - L.col) -- columns before the list's text
+        local to = math.max(0, outer - from - pl.width) -- ... and after it
+        left, right = math.min(1, from), math.min(1, to)
+        col = L.col + from - left
+        width = math.max(1, math.min(pl.width, outer - from))
+    end
     return {
-        col = L.col,
-        width = L.W,
+        col = col,
+        width = width,
+        left = left > 0,
+        right = right > 0,
+        pad = pad,
         top = top,
         cap = cap,
         -- fitted to a short file it shrinks, but not below the winbar + 2 rows: a winbar on a 1-row window is
         -- the `E36` above (2–3 rows were checked clean with the full config)
         min = 3,
         gap = gap, -- rows between the float's bottom edge and the container: its rule, plus the statusline
-        row = top - cap - gap, -- its bottom rule lands above the editor statusline (or on the container)
+        row = top - cap - gap - pad, -- its bottom rule lands above the editor statusline (or on the container)
         fits = cap >= MIN_PEEK,
     }
 end
@@ -4689,7 +4738,7 @@ function dyn_show(state)
             width = g.width,
             height = g.cap,
             style = "minimal",
-            border = DYN_BORDER,
+            border = dyn_border(g),
             -- Not focusable unless the peek is an enterable stop (`config.peek_enter`) — a read-only peek must
             -- not swallow a click or a window-nav key either.
             focusable = peek_enter,
@@ -4698,7 +4747,7 @@ function dyn_show(state)
         vim.w[d.win].lvim_frame = true -- a frame window (see the input band): never muted, and it holds the veil
         vim.w[d.win].lvim_frame_owner = tostring(state)
         vim.w[d.win].lvim_frame_modal = state.cfg.mode == "float"
-        vim.wo[d.win].winhighlight = "Normal:LvimUiPeekNormal,FloatBorder:LvimUiPickerSeparator"
+        vim.wo[d.win].winhighlight = "Normal:LvimUiPeekNormal,FloatBorder:LvimUiPeekNormal"
         vim.wo[d.win].wrap = false
         -- a FRESH window has no winbar; make the provider re-assert the file title bar on the next update
         local prov = state.preview_panel and state.preview_panel.provider
@@ -4712,11 +4761,11 @@ function dyn_show(state)
     if d.win and api.nvim_win_is_valid(d.win) and api.nvim_win_get_height(d.win) < g.min then
         pcall(api.nvim_win_set_config, d.win, {
             relative = "editor",
-            row = g.top - g.min - g.gap,
+            row = g.top - g.min - g.gap - g.pad,
             col = g.col,
             width = g.width,
             height = g.min,
-            border = DYN_BORDER,
+            border = dyn_border(g),
         })
     end
     dyn_update(state)
@@ -4734,11 +4783,11 @@ function dyn_show(state)
         local h = math.max(min, math.min(lines + ((wb and wb ~= "") and 1 or 0), g.cap))
         pcall(api.nvim_win_set_config, d.win, {
             relative = "editor",
-            row = g.top - h - g.gap,
+            row = g.top - h - g.gap - g.pad,
             col = g.col,
             width = g.width,
             height = h,
-            border = DYN_BORDER,
+            border = dyn_border(g),
         })
     end
     dyn_scrollbar(state)
@@ -4815,11 +4864,11 @@ function dyn_reposition(state)
     local h = math.max(min, math.min(api.nvim_win_get_height(d.win), g.cap))
     pcall(api.nvim_win_set_config, d.win, {
         relative = "editor",
-        row = g.top - h - g.gap,
+        row = g.top - h - g.gap - g.pad,
         col = g.col,
         width = g.width,
         height = h,
-        border = DYN_BORDER,
+        border = dyn_border(g),
     })
     dyn_scrollbar(state)
 end
@@ -4941,6 +4990,7 @@ function restack_panels(state)
     end
     apply_dock_height(state, state.preview_side)
     state.sectors = build_sectors(state)
+    state.center_panel = primary_panel(state) -- the panels were reordered: an index kept from before names another
     -- The DROPPED preview is PARKED (not closed) behind the list: a WinClosed would fire the user's window
     -- managers (BufSurf, …) and bounce focus to the editor. Re-docking just returns it to `state.panels`, so the
     -- next relayout repositions it. (The list float — higher zindex + opaque — fully covers the parked one.)
