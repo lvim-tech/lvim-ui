@@ -1195,7 +1195,7 @@ function M.new(opts)
     ---@return integer
     function t.content_width()
         local reserve = scrollbar and 1 or 0
-        local lines, _, _, rows, _, header_rows = build(UNCLIPPED, reserve)
+        local lines, _, virts, rows, _, header_rows = build(UNCLIPPED, reserve)
         if reserve == 1 then
             local win = state.pan and state.pan.win
             local height = (win and api.nvim_win_is_valid(win)) and api.nvim_win_get_height(win) or 0
@@ -1203,9 +1203,19 @@ function M.new(opts)
                 reserve = 0 -- it all fits: no bar, so no column for it
             end
         end
+        -- A VIRTUAL icon is not text of its line (an inline extmark draws it), so the line's own width leaves
+        -- it out; `build` takes it off the content width when it clips, so the fit has to add it back.
+        local inline = {}
+        for _, v in ipairs(virts) do
+            if v[3] == "inline" then
+                for _, chunk in ipairs(v[2]) do
+                    inline[v[1] + 1] = (inline[v[1] + 1] or 0) + util.dw(chunk[1])
+                end
+            end
+        end
         local w = 0
         for row = header_rows + 1, #lines do
-            local need = util.dw(lines[row])
+            local need = util.dw(lines[row]) + (inline[row] or 0)
             local n = rows[row] and rows[row].node
             if n then
                 if n.detail and n.detail ~= "" then
