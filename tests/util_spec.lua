@@ -49,6 +49,13 @@ it("gives back nothing for a non-positive width", function()
     eq("", util.clip("abc", -3))
 end)
 
+it("counts a combining mark with its base, however the string is cut", function()
+    -- an image icon's placeholder cell: U+10EEEE followed by two diacritics, one cell wide
+    local cell = vim.fn.nr2char(0x10EEEE) .. vim.fn.nr2char(0x305) .. vim.fn.nr2char(0x30D)
+    eq(cell .. cell .. " ab", util.clip(cell .. cell .. " abcdef", 5))
+    eq("e\204\129e\204\129", util.clip("e\204\129e\204\129e\204\129", 2))
+end)
+
 describe("lvim-ui.util.truncate")
 
 it("adds the ellipsis within the budget, never past it", function()

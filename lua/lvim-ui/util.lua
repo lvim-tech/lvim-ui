@@ -86,11 +86,10 @@ function M.clip(s, w)
         return s
     end
     local out, acc = {}, 0
-    local starts = vim.str_utf_pos(s)
-    for i = 1, #starts do
-        local a = starts[i]
-        local b = starts[i + 1] and (starts[i + 1] - 1) or #s
-        local ch = s:sub(a, b)
+    -- Walk SCREEN characters (a base codepoint with its combining marks), not codepoints: a lone combining mark
+    -- measures one cell by itself and none after its base, so a per-codepoint sum over-counts — an image icon's
+    -- placeholder cells (one base + diacritics) would clip a row long before it is full.
+    for _, ch in ipairs(vim.fn.split(s, "\\zs")) do
         local cw = M.dw(ch)
         if acc + cw > w then
             break
