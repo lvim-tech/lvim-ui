@@ -296,7 +296,7 @@ own `wincmd j` / `wincmd k`). >lua
         },
     })
 <
-Options: `items` (ui.button element specs), `align` ("left"|"center"|"right"),
+Options: `items` (ui.button element specs), `align` `("left"|"center"|"right")`,
 `side` ("top"|"bottom"), `nav_through` (fun; `nav_down` is the old name),
 `enter_key`, `suffix` (fun(): string — right-aligned trailing text, re-read on
 every paint), `on_close`.
