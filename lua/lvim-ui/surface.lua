@@ -3073,6 +3073,22 @@ local function persist_split(state)
     end
 end
 
+--- The two panels the divider lies between. Normally the preview and the list; with a divider that names two
+--- OTHER panels beside a preview (`state.side_panel`), those two - and they keep their divider while the preview
+--- is the peek above them.
+---@param state table
+---@return table? other, table? list
+local function split_pair(state)
+    return state.side_panel or state.preview_panel, state.list_panel
+end
+
+--- Whether the divider is on screen: both of its panels docked side by side.
+---@param state table
+---@return boolean
+local function split_shown(state)
+    return state.panels ~= nil and #state.panels == 2 and (state.side_panel ~= nil or not state.preview_hidden)
+end
+
 --- The share of the two panels' width the panel `target` has now, as a fraction (its weight when it has one).
 ---@param state table
 ---@param target table
@@ -3081,7 +3097,8 @@ local function current_share(state, target)
     if target.weight then
         return target.weight
     end
-    local other = (target == state.preview_panel) and state.list_panel or state.preview_panel
+    local pv, list = split_pair(state)
+    local other = (target == pv) and list or pv
     local wt = api.nvim_win_get_width(target.win)
     local wo = (other and other.win and api.nvim_win_is_valid(other.win)) and api.nvim_win_get_width(other.win) or wt
     return wt / math.max(1, wt + wo)
@@ -3141,7 +3158,7 @@ end
 ---@param state table
 ---@param dir integer
 local function nudge_split(state, dir, vertical)
-    if state.preview_side == "dynamic" then
+    if state.preview_side == "dynamic" and (vertical or not state.side_panel) then
         -- the peek above the list has no divider: the same keys make it taller / shorter (remembered like the width)
         local d = state.dyn
         if not (d and d.win and api.nvim_win_is_valid(d.win)) then
@@ -3172,9 +3189,7 @@ local function nudge_split(state, dir, vertical)
             target
             and target.win
             and api.nvim_win_is_valid(target.win)
-            and state.panels
-            and #state.panels == 2
-            and not state.preview_hidden
+            and split_shown(state)
         )
     then
         return
@@ -3534,8 +3549,8 @@ local function open_windows(state)
         local mouse = require("lvim-utils.mouse")
         --- The divider between the list and the preview: its screen column, and whether the pointer is on it.
         local function on_divider(m)
-            local pv, list = state.preview_panel, state.list_panel
-            if not (pv and list and state.panels and #state.panels == 2 and not state.preview_hidden) then
+            local pv, list = split_pair(state)
+            if not (pv and list and split_shown(state)) then
                 return false
             end
             if not (pv.win and list.win and api.nvim_win_is_valid(pv.win) and api.nvim_win_is_valid(list.win)) then
@@ -3829,8 +3844,18 @@ local function open_windows(state)
     -- for the divider alone: dragged with the mouse and moved with the keys, the share of `first` kept by the consumer
     -- (`on_change(weight)`), not by the finder file. The two-panel commander uses it.
     local dv = state.cfg.divider
+    -- A divider between two panels that are NOT the preview, next to a "preview" panel: those two are the pair,
+    -- and the preview is a third panel of its own (the peek above both of them).
+    local third = dv ~= nil
+        and dv.first ~= "preview"
+        and dv.second ~= "preview"
+        and vim.iter(state.panels):any(function(pan)
+            return pan.id == "preview"
+        end)
     for _, pan in ipairs(state.panels) do
-        if (dv and pan.id == dv.second) or (not dv and pan.id == "preview") then
+        if third and pan.id == dv.second then
+            state.side_panel = pan
+        elseif (dv and not third and pan.id == dv.second) or ((third or not dv) and pan.id == "preview") then
             state.preview_panel = pan
         else
             state.list_panel = state.list_panel or pan
@@ -3838,16 +3863,15 @@ local function open_windows(state)
     end
     -- the divider as the user left it last time (see the divider helpers): the preview's remembered share of the width
     -- (set whatever side the preview opens on: a finder that opens on the peek above is rotated to a docked side later)
-    if state.preview_panel and state.list_panel then
+    local other, list = split_pair(state)
+    if other and list then
         -- (one of the two carries a fixed share, the other takes the rest: the divider moves that share)
-        local target = (state.preview_panel.weight and state.preview_panel)
-            or (state.list_panel.weight and state.list_panel)
-            or state.preview_panel -- neither has a fixed share: the preview takes one once the divider is moved
+        local target = (other.weight and other) or (list.weight and list) or other -- neither has a fixed share: the preview takes one once the divider is moved
         if target then
             state.split_target = target
             state._weight_key = split_key(state)
             state.split_weight = (dv and dv.weight) or saved_weight(state)
-            if state.preview_side ~= "dynamic" then
+            if state.side_panel or state.preview_side ~= "dynamic" then
                 target.weight = state.split_weight or target.weight
             end
         end
@@ -4663,7 +4687,8 @@ function dyn_geom(state)
     local _, cr, _, cl = util.insets(L.cbord)
     local outer = cl + L.W + cr
     local col, width, left, right = L.col, outer, 0, 0
-    local pl = L.panels and L.panels[1]
+    -- over TWO panels (`side_panel`) the peek spans the whole frame, not the first of them
+    local pl = not state.side_panel and L.panels and L.panels[1]
     if pl then
         local _, _, _, ll = util.insets(util.resolve_border(pl.border))
         local from = math.max(0, pl.col + ll - L.col) -- columns before the list's text
@@ -4973,7 +4998,12 @@ function restack_panels(state)
     -- (above/below) is gone: the two panels then split the dock's rows, so neither is readable; a preview that
     -- needs the screen is the `dynamic` peek FLOAT instead.
     local undocked = state.preview_hidden or state.preview_side == "dynamic"
-    local docked = undocked and { list } or ((state.preview_side == "left") and { pv, list } or { list, pv })
+    local docked
+    if state.side_panel then
+        docked = { list, state.side_panel } -- the two stay; a third panel beside them is only ever above or hidden
+    else
+        docked = undocked and { list } or ((state.preview_side == "left") and { pv, list } or { list, pv })
+    end
     state.panels = docked
     for _, pan in ipairs(docked) do
         pan.weight = pan.size and (pan.size.width or {}).fixed or nil
