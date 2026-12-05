@@ -42,6 +42,7 @@ local M = {}
 ---@field icon_hl?       string    action/accordion rows: highlight for the `icon` column
 ---@field text_hl?       string    action/accordion rows: highlight for the label/value text
 ---@field suffix_hl?     string    action/accordion rows: highlight for the trailing `suffix`
+---@field icon_spans?    table[]   `{ c0, c1, hl }` BYTE ranges into `icon`, painted over `icon_hl`: an image inside a composite icon column keeps its own group
 ---@field label_spans?   table[]   action/accordion rows: per-segment label colours — a list of `{ c0, c1, hl }` BYTE ranges into the label (overrides a single text_hl); used for multi-tone labels (e.g. a coloured location + a dim snippet)
 ---@field row_hl?        string|{ inactive: string, active: string }  a FULL-WIDTH background strip (hl_eol, edge to edge) under the whole row — e.g. a section-header band; a `{ inactive, active }` pair shows `active` while the cursor is on the row (a hover). The per-part fg spans (icon_hl/text_hl) render on top
 ---@field edit?          { width?: number, width_fixed?: boolean, height?: integer, filetype?: string, position?: string, zindex?: integer, default?: any }  string/number rows: customise the field editor — a wider or docked input, a multiline code editor (height + filetype), or a different seeded text

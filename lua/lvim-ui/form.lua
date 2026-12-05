@@ -544,11 +544,18 @@ function M.new(opts)
                     -- column "key" — while its value reads normally, so a form reads like a keymap cheatsheet.
                     -- The offsets come from `row_display` for every shape, so a string row's `text_hl` lands
                     -- exactly on its label (up to the `: ` before the value).
-                    if r.icon_hl or r.text_hl or r.suffix_hl or r.label_spans then
+                    if r.icon_hl or r.icon_spans or r.text_hl or r.suffix_hl or r.label_spans then
                         local base = lead + (icon_at or 0)
                         local ricon = (r.icon and r.icon ~= "") and r.icon or nil
                         if ricon and r.icon_hl then
                             hls[#hls + 1] = { i - 1, base, base + #ricon, r.icon_hl }
+                        end
+                        -- an image inside the icon column: its group carries the image id, so it goes on top
+                        for _, sp in ipairs(ricon and r.icon_spans or {}) do
+                            local c1 = math.min(base + sp[2], #lines[i])
+                            if c1 > base + sp[1] then
+                                hls[#hls + 1] = { i - 1, base + sp[1], c1, sp[3], 210 }
+                            end
                         end
                         local label = r.label or r.name or ""
                         -- The label anchor comes STRAIGHT from row_display (`label_at`), which owns the icon↔label
