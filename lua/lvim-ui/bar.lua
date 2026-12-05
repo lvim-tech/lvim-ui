@@ -1,7 +1,8 @@
 -- lvim-ui.bar: a responsive horizontal bar of `ui.button` ELEMENTS (buttons + separators).
 --
 -- Lays out a list of `items` (each a `button` or `separator` spec — see ui.button) into a single
--- width-bounded line: ALIGNED (left / center / right) when it fits, else SCROLLED inside the width with
+-- width-bounded line: ALIGNED (left / center / right) when it fits, else SCROLLED inside the width (from the
+-- first item; a right-aligned bar from the last) with
 -- chevron BOXES on the overflowing side(s) — keeping the focused item `sel` visible. Inter-item spacing
 -- is NOT a bar setting: insert explicit `separator` items (a separator with no text = a pure gap).
 --
@@ -124,8 +125,8 @@ function M.render(opts)
         for _ = 1, 3 do
             inner = math.max(1, W - (show_left and lw or 0) - (show_right and rw or 0))
             off = opts.off
-            if off == nil then -- anchor by alignment when the caller does not persist a scroll position
-                off = (align == "right" and (tw - inner)) or (align == "center" and math.floor((tw - inner) / 2)) or 0
+            if off == nil then -- no scroll position yet: a bar reads from its start, a right-aligned one from its end
+                off = align == "right" and (tw - inner) or 0
             end
             local selitem = opts.sel and raw_items[opts.sel]
             if selitem then -- keep the focused item visible
