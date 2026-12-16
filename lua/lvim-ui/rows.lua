@@ -39,13 +39,15 @@ local M = {}
 ---@field center?       boolean   center the row text instead of left-padding
 ---@field dim_to?        integer   dim the first N bytes of the LABEL (e.g. a file row's path before the name)
 ---@field disabled?      boolean|fun(row: Row): boolean  inert in the current context → dimmed + struck through, no activate
+---@field hidden?        boolean|fun(row: Row): boolean  not shown at all in the current context (evaluated LIVE, like `disabled`) — for a row that does not apply, where a struck-through one would only be noise (the fields of an auth method that is not the chosen one)
+---@field secret?        boolean   string rows: the value is a SECRET — shown as bullets in the row and edited in a masked input. A `{{ … }}` template is shown as it is: it names where the secret lives and is not one
 ---@field icon_hl?       string    action/accordion rows: highlight for the `icon` column
 ---@field text_hl?       string    action/accordion rows: highlight for the label/value text
 ---@field suffix_hl?     string    action/accordion rows: highlight for the trailing `suffix`
 ---@field icon_spans?    table[]   `{ c0, c1, hl }` BYTE ranges into `icon`, painted over `icon_hl`: an image inside a composite icon column keeps its own group
 ---@field label_spans?   table[]   action/accordion rows: per-segment label colours — a list of `{ c0, c1, hl }` BYTE ranges into the label (overrides a single text_hl); used for multi-tone labels (e.g. a coloured location + a dim snippet)
 ---@field row_hl?        string|{ inactive: string, active: string }  a FULL-WIDTH background strip (hl_eol, edge to edge) under the whole row — e.g. a section-header band; a `{ inactive, active }` pair shows `active` while the cursor is on the row (a hover). The per-part fg spans (icon_hl/text_hl) render on top
----@field edit?          { width?: number, width_fixed?: boolean, height?: integer, filetype?: string, position?: string, zindex?: integer, default?: any }  string/number rows: customise the field editor — a wider or docked input, a multiline code editor (height + filetype), or a different seeded text
+---@field edit?          { mask?: boolean, completion?: string, width?: number, width_fixed?: boolean, height?: integer, filetype?: string, position?: string, zindex?: integer, default?: any }  string/number rows: customise the field editor — a wider or docked input, a multiline code editor (height + filetype), or a different seeded text
 ---@field items?         table[]   bar rows: the ui.bar button / separator specs
 ---@field align?         string    bar rows: "left" | "center" (default) | "right"
 ---@field _off?          integer   bar rows: persisted horizontal scroll offset (internal)
@@ -152,6 +154,12 @@ function M.row_display(row, ico)
     elseif t == "int" or t == "integer" or t == "float" or t == "number" then
         return ico.number .. "  " .. ri .. label .. ": " .. val, #ico.number + 2, #ico.number, #ico.number + 2 + #ri
     elseif t == "string" or t == "text" then
+        -- A SECRET never reaches the screen. A template (`{{ env "PGPASSWORD" }}`) is not a secret, it is where
+        -- one is, and hiding it would hide the very thing a person checks; anything else is bullets — a fixed
+        -- run of them, so the row does not tell the secret's length either.
+        if row.secret and val ~= "" and not val:match("^%s*{{") then
+            val = "••••••••"
+        end
         -- `flat` + an explicit `icon`: the row carries its OWN leading glyph (a per-value type icon) in
         -- place of the generic string glyph — so a form can show what KIND of value each field holds. Layout
         -- is [icon][space][label], the SAME shape action rows use — icon_at is the icon's byte offset (0) and
@@ -269,14 +277,31 @@ end
 ---@param tree Row[]
 ---@param include_collapsed? boolean
 ---@return Row[]
+--- Whether a row is HIDDEN right now: its `hidden` field, or the predicate's answer (a failing predicate shows
+--- the row — a row lost to an error is worse than one shown in error).
+---@param r Row
+---@return boolean
+function M.is_hidden(r)
+    local h = r.hidden
+    if type(h) == "function" then
+        local ok, res = pcall(h, r)
+        return ok and res == true
+    end
+    return h == true
+end
+
 function M.flatten(tree, include_collapsed)
     local out = {}
     local function walk(list)
         for _, r in ipairs(list) do
+            if M.is_hidden(r) then
+                goto continue
+            end
             out[#out + 1] = r
             if r.children and (include_collapsed or r.expanded) then
                 walk(r.children)
             end
+            ::continue::
         end
     end
     walk(tree or {})

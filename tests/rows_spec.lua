@@ -155,3 +155,37 @@ it("opens with nothing selected when told nothing", function()
     local result = with_multiselect({ title = "t", items = { "a", "b" } }, function() end)
     eq({}, result.selected)
 end)
+
+describe("lvim-ui.rows hidden and secret")
+
+it("leaves a hidden row out, by field or by predicate", function()
+    local on = { value = "password" }
+    local tree = {
+        row("method"),
+        { name = "user", type = "action", hidden = function()
+            return on.value ~= "password"
+        end },
+        { name = "gone", type = "action", hidden = true },
+        { name = "broken", type = "action", hidden = function()
+            error("boom")
+        end },
+    }
+    local names = function()
+        return vim.tbl_map(function(r)
+            return r.name
+        end, rows.flatten(tree))
+    end
+    eq({ "method", "user", "broken" }, names(), "a failing predicate shows the row")
+    on.value = "none"
+    eq({ "method", "broken" }, names())
+end)
+
+it("shows a secret as bullets, but a template as it is", function()
+    local disp = rows.row_display({ type = "string", label = "Password", value = "hunter2", secret = true })
+    eq(nil, disp:find("hunter2", 1, true), "the secret is not on screen")
+    eq(true, disp:find("••••••••", 1, true) ~= nil)
+    local tmpl = rows.row_display({ type = "string", label = "Password", value = '{{ env "PG" }}', secret = true })
+    eq(true, tmpl:find('{{ env "PG" }}', 1, true) ~= nil, "a template names where the secret is")
+    local empty = rows.row_display({ type = "string", label = "Password", value = "", secret = true })
+    eq(nil, empty:find("•", 1, true), "nothing is not shown as something")
+end)

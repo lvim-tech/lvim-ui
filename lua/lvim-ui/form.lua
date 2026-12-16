@@ -78,6 +78,9 @@ function M.new(opts)
     --- Re-render the rows. Guarded on the window still being alive: an ACTION row may close the frame
     --- from inside its own `run`, and the refresh that follows the run would then repaint a dead panel.
     local function refresh()
+        -- A value change can HIDE or SHOW rows (a `hidden` predicate reads the other rows' values), so the
+        -- flattening is rebuilt on every repaint; it is one walk over a few dozen rows.
+        invalidate_flat()
         if pan and pan.refresh and pan.win and api.nvim_win_is_valid(pan.win) then
             pan.refresh()
         end
@@ -340,6 +343,10 @@ function M.new(opts)
                 filetype = e.filetype,
                 position = e.position,
                 zindex = e.zindex,
+                -- A secret is typed into a masked field, and a path gets <Tab> completion — both were options
+                -- of `ui.input` that a form row had no way to ask for, so passwords were typed in the clear.
+                mask = row.secret or e.mask,
+                completion = e.completion,
                 callback = function(confirmed, input)
                     if confirmed ~= true then
                         return
