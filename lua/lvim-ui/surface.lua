@@ -4350,6 +4350,11 @@ local function open_windows(state)
             skip[r] = true
         end
         local live = {}
+        -- What a key did BEFORE a button took it, so it can be given back: a swapped-in footer (a chord's
+        -- second level) may reuse a letter the panel itself owns, and dropping the button must not drop that.
+        local mapped = state._hotkey_mapped[buf] or {}
+        local under = state._hotkey_under[buf] or {}
+        state._hotkey_under[buf] = under
         for _, sec in ipairs(state.sectors) do
             if sec.kind == "bar" then
                 for _, spec in ipairs(sec.band.buttons or {}) do
@@ -4364,6 +4369,13 @@ local function open_windows(state)
                         and not spec.no_hotkey
                         and not skip[spec.key]
                     then
+                        -- not while a button already holds the key: that map is the button's, not the panel's
+                        if not mapped[spec.key] and not live[spec.key] then
+                            local prior = api.nvim_buf_call(buf, function()
+                                return vim.fn.maparg(spec.key, "n", false, true)
+                            end)
+                            under[spec.key] = prior.buffer == 1 and prior or nil
+                        end
                         live[spec.key] = true
                         vim.keymap.set("n", spec.key, function()
                             spec.run(state)
@@ -4372,9 +4384,14 @@ local function open_windows(state)
                 end
             end
         end
-        for key in pairs(state._hotkey_mapped[buf] or {}) do
+        for key in pairs(mapped) do
             if not live[key] then
-                if state._locked[buf] or state._readonly[buf] then
+                if under[key] then
+                    api.nvim_buf_call(buf, function()
+                        pcall(vim.fn.mapset, under[key])
+                    end)
+                    under[key] = nil
+                elseif state._locked[buf] or state._readonly[buf] then
                     pcall(vim.keymap.set, "n", key, "<Nop>", { buffer = buf, nowait = true, silent = true })
                 else
                     pcall(vim.keymap.del, "n", key, { buffer = buf })
@@ -6141,6 +6158,7 @@ function M.open(cfg)
         -- buffer currently carries, and which buffers are <Nop>-locked (a stale hotkey restores the <Nop>)
         _hotkey_targets = {},
         _hotkey_mapped = {},
+        _hotkey_under = {}, -- per buffer: the map each button hotkey was put over
         _locked = {},
         -- cursor-visible READ-ONLY panels (a data grid): map_hotkeys restores a REMOVED footer hotkey to
         -- <Nop> here too (like _locked), so a save/paging key never falls back to the builtin edit on the
