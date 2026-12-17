@@ -7,7 +7,7 @@ identically. It is a pure toolkit: it renders windows; it owns no feature of its
 
 ## Requirements
 
-Requires **Neovim >= 0.12.x** and [lvim-utils](https://github.com/lvim-tech/lvim-utils) (palette / highlight /
+Requires **Neovim >= 0.13.x** and [lvim-utils](https://github.com/lvim-tech/lvim-utils) (palette / highlight /
 cursor / merge helpers). [lvim-hud](https://github.com/lvim-tech/lvim-hud) is optional — a surface title can
 publish to the statusline overlay when it is present.
 

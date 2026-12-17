@@ -21,7 +21,7 @@ and owns no feature of its own.
 ==============================================================================
 2. REQUIREMENTS                                            *lvim-ui-requirements*
 
-- Neovim >= 0.12.x
+- Neovim >= 0.13.x
 - lvim-utils (palette / highlight / cursor / merge helpers)
 - lvim-hud (optional) — a surface title can publish to the statusline overlay.
 
